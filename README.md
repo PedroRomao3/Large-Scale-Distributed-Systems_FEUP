@@ -1,6 +1,6 @@
-# SDLE Second Assignment
+# SDLE Project
 
-SDLE Second Assignment of group T04G11.
+SDLE Project of group T04G11.
 
 Group members:
 
