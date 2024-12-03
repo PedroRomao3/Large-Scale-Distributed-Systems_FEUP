@@ -1,10 +1,9 @@
 # SDLE Second Assignment
 
-SDLE Second Assignment of group T&lt;m&gt;&lt;n&gt;G&lt;p&gt;&lt;q&gt;.
+SDLE Second Assignment of group T&lt;0&gt;&lt;4&gt;G&lt;1&gt;&lt;1&gt;.
 
 Group members:
 
-1. &lt;first name&gt; &lt;family name&gt; (&lt;email address&gt;)
-2. &lt;first name&gt; &lt;family name&gt; (&lt;email address&gt;)
-3. &lt;first name&gt; &lt;family name&gt; (&lt;email address&gt;)
-4. &lt;first name&gt; &lt;family name&gt; (&lt;email address&gt;)
+1. &lt;Pedro&gt; &lt;Romão&gt; (&lt;up202108660@fe.up.pt&gt;)
+2. &lt;José&gt; &lt;Felisberto&gt; (&lt;up202108657@fe.up.pt&gt;)
+3. &lt;Miguel&gt; &lt;Lima&gt; (&lt;up202108659@fe.up.pt&gt;)
