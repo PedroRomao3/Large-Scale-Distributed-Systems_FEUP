@@ -1,6 +1,5 @@
 use crate::hash_ring;
 use crate::hash_util;
-use crate::user;
 use crate::hash_ring::HashRing;
 use crate::hash_ring::Server;
 use zmq::Context;
@@ -84,8 +83,6 @@ impl Router {
             println!("Action is: {}", action);
             //parses the action properly
             match action {
-                "login" => self.handle_login(client_id, &parsed_request),
-                "create_account" => self.handle_create_account(client_id, &parsed_request),
                 "create_list" => self.handle_create_list(client_id, &parsed_request),
                 "access_list" => self.handle_access_list(client_id, &parsed_request),
                 "add_item" => self.handle_add_item(client_id, &parsed_request),
@@ -103,45 +100,10 @@ impl Router {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
     }
-    
 
-    
-
-    fn handle_login(&self, client_id: &[u8], request: &Value) {
-        let username = request["username"].as_str().unwrap_or("");
-        let _unique_user_id = request["unique_user_id"].as_str().unwrap_or("");
-        let response = json!({
-            "status": "success",
-            "message": "Login successful",
-            "username": username
-        });
-        self.send_response(client_id, response);
-        println!("Sent response!");
-    }
-
-    fn handle_create_account(&self, client_id: &[u8], request: &Value) {
-        let username = request["username"].as_str().unwrap_or("");
-        println!("Username is: {}", username);
-        //username is output properly
-        // Implement logic to create the account and generate a unique_user_id
-        let unique_user_id = hash_util::generate_unique_id(); // Placeholder
-
-
-        
-        let response = json!({
-            "status": "success",
-            "message": "Account created successfully",
-            "username": username,
-            "unique_user_id": unique_user_id
-        });
-        println!("Response is: {}", response);
-        
-        self.send_response(client_id, response);
-    }
 
     fn handle_create_list(&self, client_id: &[u8], request: &Value) {
         let list_name = request["list_name"].as_str().unwrap_or("");
-        let unique_user_id = request["unique_user_id"].as_str().unwrap_or("");
         
         // Implement logic to create the list
         let unique_list_id = "unique_list_id"; // Placeholder
