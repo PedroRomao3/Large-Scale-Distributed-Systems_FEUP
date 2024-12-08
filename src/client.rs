@@ -1,5 +1,6 @@
 use std::io::{self, Write};
 use serde_json::json;
+use serde_json::Value;
 use zmq;
 
 fn main() {
@@ -23,25 +24,44 @@ fn main() {
 
         match choice {
             "1" => {
-                print!("Enter list name: ");
-                io::stdout().flush().unwrap();
-                let mut list_name = String::new();
-                io::stdin().read_line(&mut list_name).unwrap();
-                let list_name = list_name.trim();
-
-                // Create List (Sends to router to handle list creation)
+                println!("Creating list...");
                 let request = json!({
-                    "action": "create_list",
-                    "list_name": list_name
+                    "action": "create_list"
                 });
-                let request_str = request.to_string();
-                socket.send(request_str.as_bytes(), 0).expect("Failed to send request");
 
+                // Send request to the router
+                socket
+                    .send(request.to_string().as_bytes(), 0)
+                    .expect("Failed to send request");
+
+                // Receive the response
                 let response = socket.recv_string(0).expect("Failed to receive response");
-                println!("Response: {}", response.unwrap_or_else(|_| "Error receiving response".to_string()));
+                let response = response.unwrap_or_else(|_| "Error receiving response".to_string());
 
-                // After creation, access the new list automatically
-                current_list_id = Some(list_name.to_string());
+                // Parse the JSON response
+                match serde_json::from_str::<Value>(&response) {
+                    Ok(parsed_response) => {
+                        if let Some(status) = parsed_response.get("status") {
+                            if status == "success" {
+                                if let Some(list_id) = parsed_response.get("unique_list_id") {
+                                    println!("List created successfully! ID: {}", list_id);
+                                } else {
+                                    println!("Error: Missing 'unique_list_id' in response.");
+                                }
+                            } else {
+                                println!(
+                                    "Error: {}",
+                                    parsed_response
+                                        .get("message")
+                                        .unwrap_or(&Value::String("Unknown error".to_string()))
+                                );
+                            }
+                        } else {
+                            println!("Error: Invalid response format.");
+                        }
+                    }
+                    Err(err) => println!("Failed to parse response: {}", err),
+                }
             }
             "2" => {
                 print!("Enter list ID to access: ");

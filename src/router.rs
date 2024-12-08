@@ -6,6 +6,7 @@ use zmq::Context;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use zmq::DONTWAIT;
+use uuid::Uuid;
 
 pub struct Router {
     context: zmq::Context,
@@ -27,6 +28,10 @@ impl Router {
             hash_ring,
             main_socket,
         }
+    }
+
+    pub fn generate_unique_id() -> String {
+        Uuid::new_v4().to_string()
     }
 
     pub fn add_server(&mut self, server_name: &str) {
@@ -103,18 +108,19 @@ impl Router {
 
 
     fn handle_create_list(&self, client_id: &[u8], request: &Value) {
-        let list_name = request["list_name"].as_str().unwrap_or("");
         
         // Implement logic to create the list
-        let unique_list_id = "unique_list_id"; // Placeholder
+        let unique_list_id = Router::generate_unique_id();
         
         let response = json!({
             "status": "success",
             "message": "List created successfully",
-            "list_name": list_name,
             "unique_list_id": unique_list_id
         });
-        
+
+        println!("Response: {}", response);
+        //println!("client ID is: {:?}", client_id.to_vec());
+
         self.send_response(client_id, response);
     }
 
