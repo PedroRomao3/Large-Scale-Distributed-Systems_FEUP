@@ -34,8 +34,12 @@ fn main() {
                     .send(request.to_string().as_bytes(), 0)
                     .expect("Failed to send request");
 
+
                 // Receive the response
                 let response = socket.recv_string(0).expect("Failed to receive response");
+
+                println!("Response: {:?}", response);
+
                 let response = response.unwrap_or_else(|_| "Error receiving response".to_string());
 
                 // Parse the JSON response

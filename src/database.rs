@@ -90,7 +90,7 @@ impl ServerDatabase {
         Ok(items)
     }
 
-    pub fn setup_server_databases(server_count: usize) -> Vec<ServerDatabase> {
+    /* pub fn setup_server_databases(server_count: usize) -> Vec<ServerDatabase> {
         let mut databases = Vec::new();
     
         for i in 0..server_count {
@@ -100,6 +100,6 @@ impl ServerDatabase {
         }
     
         databases
-    }
+    } */
     
 }
