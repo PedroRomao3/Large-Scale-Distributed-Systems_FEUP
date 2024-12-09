@@ -40,4 +40,30 @@ impl HashRing {
         let hash = hash_key(key);
         self.ring.range(hash..).next().or_else(|| self.ring.iter().next()).map(|(_, server_id)| server_id)
     }
+
+    pub fn get_replicas(&self, server_id: &str) -> Vec<String> {
+        let mut replicas = Vec::new();
+        let mut found_primary = false;
+    
+        for (_, id) in self.ring.iter() {
+            if id == server_id {
+                found_primary = true;
+            } else if found_primary && replicas.len() < (self.replicas - 1) as usize {
+                replicas.push(id.clone());
+            }
+        }
+    
+        // If fewer replicas were found (ring is small), wrap around
+        for (_, id) in self.ring.iter() {
+            if replicas.len() < (self.replicas - 1) as usize {
+                replicas.push(id.clone());
+            } else {
+                break;
+            }
+        }
+    
+        replicas
+    }
+    
+
 }

@@ -6,11 +6,13 @@ use zmq::Context;
 use zmq::Message;
 use serde_json::{Value, json};
 use uuid::Uuid;
+use std::collections::HashMap;
 
 pub struct Router {
     context: zmq::Context,
     hash_ring: HashRing,
     main_socket: zmq::Socket,
+    list_server_map: HashMap<String, Vec<String>>, // Maps list_id to server IDs
 }
 
 impl Router {
@@ -20,11 +22,14 @@ impl Router {
         let main_socket = context.socket(zmq::REP).expect("Failed to create REP socket");
         main_socket.bind("tcp://*:5555").expect("Failed to bind socket");
         let hash_ring = HashRing::new(replicas);
+        //initialize list server map that maps a list_id to the servers it is stored on
+        let list_server_map: HashMap<String, Vec<String>> = HashMap::new();
 
         Router {
             context,
             hash_ring,
             main_socket,
+            list_server_map,
         }
     }
 
@@ -37,7 +42,7 @@ impl Router {
         self.hash_ring.add_server(server);
     }
 
-    pub fn handle_requests(&self) {
+    pub fn handle_requests(&mut self) {
         loop {
             // Receive request from client
             let client_request = self.main_socket.recv_string(0).expect("Failed to receive request");
@@ -69,7 +74,10 @@ impl Router {
 
             // Match the action and call the appropriate handler
             match action {
-                "create_list" => self.handle_create_list(&parsed_request),
+                "create_list" => {
+                    let response = self.handle_create_list(&parsed_request);
+                    self.send_response(response);
+                }
                 "access_list" => self.handle_access_list(&parsed_request),
                 "add_item" => self.handle_add_item(&parsed_request),
                 "remove_item" => self.handle_remove_item(&parsed_request),
@@ -84,15 +92,32 @@ impl Router {
         }
     }
 
-    fn handle_create_list(&self, request: &Value) {
+    fn handle_create_list(&mut self, request: &Value) -> Value {
         let unique_list_id = Router::generate_unique_id();
-        let response = json!({
-            "status": "success",
-            "message": "List created successfully",
-            "unique_list_id": unique_list_id
-        });
-        self.send_response(response);
+    
+        if let Some(primary_server) = self.hash_ring.get_server(&unique_list_id) {
+            let replicas = self.hash_ring.get_replicas(primary_server);
+    
+            let mut server_list = vec![primary_server.clone()];
+            server_list.extend(replicas);
+    
+            self.list_server_map.insert(unique_list_id.clone(), server_list.clone());
+    
+            json!({
+                "status": "success",
+                "message": "List created successfully",
+                "unique_list_id": unique_list_id,
+                "servers": server_list
+            })
+        } else {
+            json!({
+                "status": "error",
+                "message": "No servers available"
+            })
+        }
     }
+    
+    
 
     fn handle_access_list(&self, request: &Value) {
         let unique_list_id = request["list_id"].as_str().unwrap_or("");
