@@ -95,7 +95,7 @@ impl Router {
     }
 
     fn handle_access_list(&self, request: &Value) {
-        let unique_list_id = request["unique_list_id"].as_str().unwrap_or("");
+        let unique_list_id = request["list_id"].as_str().unwrap_or("");
         let response = json!({
             "status": "success",
             "message": "Accessed list",
@@ -106,12 +106,15 @@ impl Router {
 
     fn handle_add_item(&self, request: &Value) {
         let item_name = request["item_name"].as_str().unwrap_or("");
+        // let quantity be a integer value extracted from the request field "quantity"
+        let quantity = request["quantity"].as_i64().unwrap_or(1);
         let item_id = "item_id"; // Placeholder for actual item ID logic
         let response = json!({
             "status": "success",
             "message": "Item added to list",
             "item_name": item_name,
-            "item_id": item_id
+            "item_id": item_id,
+            "quantity": quantity
         });
         self.send_response(response);
     }

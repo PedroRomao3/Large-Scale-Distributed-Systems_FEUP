@@ -11,7 +11,7 @@ fn main() {
     let mut current_list_id: Option<String> = None;
 
     loop {
-        println!("Welcome! Choose an action:");
+        println!("Choose an action:");
         println!("1: Create New List");
         println!("2: Access List");
         println!("3: Exit");
@@ -116,11 +116,22 @@ fn main() {
                     io::stdin().read_line(&mut item_name).unwrap();
                     let item_name = item_name.trim();
 
+                    //handle quantity of items
+                    print!("How many? ");
+                    io::stdout().flush().unwrap();
+                    let mut quantity = String::new();
+                    io::stdin().read_line(&mut quantity).unwrap();
+                    let quantity = quantity.trim();
+                    //turn into integer
+                    let quantity: i32 = quantity.parse().unwrap();
+
+
                     // Add Item Request
                     let request = json!({
                         "action": "add_item",
                         "list_id": list_id,
-                        "item_name": item_name
+                        "item_name": item_name,
+                        "quantity": quantity
                     });
                     let request_str = request.to_string();
                     socket.send(request_str.as_bytes(), 0).expect("Failed to send request");
