@@ -5,8 +5,8 @@ use zmq::Message;
 use serde_json::{Value, json};
 use uuid::Uuid;
 use std::collections::HashMap;
-
-
+use shopping_list::hash::hash_ring::HashRing;
+use shopping_list::server::Server;
 
 pub struct Router {
     context: zmq::Context,
@@ -14,7 +14,7 @@ pub struct Router {
     list_server_map: HashMap<String, Vec<String>>,
     servers: Arc<Mutex<HashMap<String, String>>>,
     hash_ring: HashRing,
-}
+} 
 
     fn main() {
         let mut router = Router::new(3);
