@@ -1,4 +1,5 @@
-//! # Convergent Replicated Structures
+pub mod hash {
+    //! # Convergent Replicated Structures
 //!
 extern crate atomicwrites;
 extern crate chrono;
@@ -102,4 +103,10 @@ impl Progressive for Stamp {
     }
 }
 pub mod hash_ring;
+    pub mod hash_util;
+}
 pub mod database;
+pub mod server {
+    pub mod server;
+    pub use server::Server;
+}
