@@ -1,12 +1,28 @@
 use std::io::{self, Write};
 use serde_json::json;
 use serde_json::Value;
+use std::env;
 use zmq;
 
 fn main() {
+    // get command-line arguments
+    let args: Vec<String> = env::args().collect();
+
+    if args.len() != 2 {
+        eprintln!("Usage: cargo run --bin client <port>");
+        std::process::exit(1);
+    }
+
+    let host = "localhost"; // Always connects to localhost
+    let port = std::env::args().nth(1).expect("Please provide a port as the first argument.");
+    let server_address = format!("tcp://{}:{}", host, port);
+
+
     let context = zmq::Context::new();
     let socket = context.socket(zmq::REQ).unwrap();
-    socket.connect("tcp://localhost:5555").expect("Failed to connect to router");
+    socket
+        .connect(&server_address)
+        .expect("Failed to connect to server");
 
     let mut current_list_id: Option<String> = None;
 

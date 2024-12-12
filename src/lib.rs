@@ -101,3 +101,5 @@ impl Progressive for Stamp {
         self.progressive_id
     }
 }
+pub mod hash_ring;
+pub mod database;

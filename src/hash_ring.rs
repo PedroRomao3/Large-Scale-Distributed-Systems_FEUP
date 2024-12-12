@@ -1,9 +1,14 @@
 use std::collections::BTreeMap;
-use crate::hash_util::hash_key;
 
-/// Represents a single server in the hash ring.
 pub struct Server {
     pub id: String,
+    pub port: String,
+}
+
+impl Server {
+    pub fn new(id: String, port: String) -> Self {
+        Server { id, port }
+    }
 }
 
 /// Manages servers and their virtual nodes on the hash ring.
@@ -67,3 +72,4 @@ impl HashRing {
     
 
 }
+

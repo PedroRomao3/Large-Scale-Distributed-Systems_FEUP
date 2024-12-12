@@ -1,19 +1,25 @@
-use crate::hash_ring;
-use crate::hash_util;
-use crate::hash_ring::HashRing;
-use crate::hash_ring::Server;
+use std::sync::Arc;
+use std::sync::Mutex;
 use zmq::Context;
 use zmq::Message;
 use serde_json::{Value, json};
 use uuid::Uuid;
 use std::collections::HashMap;
 
+
+
 pub struct Router {
     context: zmq::Context,
-    hash_ring: HashRing,
     main_socket: zmq::Socket,
-    list_server_map: HashMap<String, Vec<String>>, // Maps list_id to server IDs
+    list_server_map: HashMap<String, Vec<String>>,
+    servers: Arc<Mutex<HashMap<String, String>>>,
+    hash_ring: HashRing,
 }
+
+    fn main() {
+        let mut router = Router::new(3);
+        router.handle_requests();
+    }
 
 impl Router {
 
@@ -21,25 +27,27 @@ impl Router {
         let context = Context::new();
         let main_socket = context.socket(zmq::REP).expect("Failed to create REP socket");
         main_socket.bind("tcp://*:5555").expect("Failed to bind socket");
-        let hash_ring = HashRing::new(replicas);
         //initialize list server map that maps a list_id to the servers it is stored on
         let list_server_map: HashMap<String, Vec<String>> = HashMap::new();
+        let servers: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
+
+        let hash_ring = HashRing::new(replicas);
 
         Router {
             context,
-            hash_ring,
             main_socket,
-            list_server_map,
+            list_server_map: HashMap::new(),
+            servers: Arc::new(Mutex::new(HashMap::new())),
+            hash_ring,
         }
+    }
+
+    pub fn add_server_to_ring(&mut self, server: Server) {
+        self.hash_ring.add_server(server);
     }
 
     pub fn generate_unique_id() -> String {
         Uuid::new_v4().to_string()
-    }
-
-    pub fn add_server(&mut self, server_name: &str) {
-        let server = Server { id: server_name.to_string() };
-        self.hash_ring.add_server(server);
     }
 
     pub fn handle_requests(&mut self) {
@@ -94,14 +102,43 @@ impl Router {
 
     fn handle_create_list(&mut self, request: &Value) -> Value {
         let unique_list_id = Router::generate_unique_id();
+        let items: Vec<(String, u32)> = request["items"]
+            .as_array()
+            .unwrap_or(&vec![])
+            .iter()
+            .filter_map(|v| {
+                let name = v["name"].as_str()?.to_string();
+                let quantity = v["quantity"].as_u64()? as u32;
+                Some((name, quantity))
+            })
+            .collect();
+
     
-        if let Some(primary_server) = self.hash_ring.get_server(&unique_list_id) {
+        /* if let Some(primary_server) = self.hash_ring.get_server(&unique_list_id) {
             let replicas = self.hash_ring.get_replicas(primary_server);
+
+            println!("Primary server found: {}", primary_server);
+            println!("Available servers: {:?}", self.servers.keys());
     
             let mut server_list = vec![primary_server.clone()];
             server_list.extend(replicas);
     
             self.list_server_map.insert(unique_list_id.clone(), server_list.clone());
+            println!("List Server Map:");
+            for (list_id, servers) in &self.list_server_map {
+                println!("List ID: {}", list_id);
+                for server in servers {
+                    println!(" - {}", server);
+                }
+            }
+    
+            if let Some(server) = self.hash_ring.get_mut(primary_server) {
+                server.add_list(unique_list_id.clone(), items.clone());
+                println!("Server Debug:");
+                server.debug_lists();
+            } else {
+                println!("Server not found");
+            }
     
             json!({
                 "status": "success",
@@ -114,8 +151,14 @@ impl Router {
                 "status": "error",
                 "message": "No servers available"
             })
-        }
+        } */
+       return json!({
+            "status": "success",
+            "message": "List created successfully",
+            "unique_list_id": unique_list_id
+        });
     }
+        
     
     
 

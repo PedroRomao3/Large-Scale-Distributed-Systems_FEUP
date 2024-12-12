@@ -1,12 +1,16 @@
 use serde::{Serialize, Deserialize};
 use std::collections::HashMap;
 
-#[derive(Serialize, Deserialize, Debug)]
-pub struct ShoppingList {
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct ShoppingItem {
     pub name: String,
+    pub quantity: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct ShoppingList {
     pub unique_id: String,
-    pub user_id: String,
-    pub items: Vec<String>, // Item names
+    pub items: Vec<ShoppingItem>, // Items with name and quantity
 }
 
 pub struct ListManager {
@@ -20,18 +24,23 @@ impl ListManager {
         }
     }
 
-    pub fn create_list(&mut self, name: &str, user_id: &str) -> ShoppingList {
-        let unique_id = uuid::Uuid::new_v4().to_string();
+    /// Creates a new shopping list and adds it to the manager
+    pub fn create_list(&mut self, unique_id: &str, items: Vec<(String, u32)>) -> ShoppingList {
+        let shopping_items: Vec<ShoppingItem> = items
+            .into_iter()
+            .map(|(name, quantity)| ShoppingItem { name, quantity })
+            .collect();
+
         let list = ShoppingList {
-            name: name.to_string(),
-            unique_id: unique_id.clone(),
-            user_id: user_id.to_string(),
-            items: vec![],
+            unique_id: unique_id.to_string(),
+            items: shopping_items,
         };
-        self.lists.insert(unique_id.clone(), list.clone());
+
+        self.lists.insert(unique_id.to_string(), list.clone());
         list
     }
 
+    /// Fetches a shopping list by its unique ID
     pub fn get_list(&self, unique_id: &str) -> Option<&ShoppingList> {
         self.lists.get(unique_id)
     }
