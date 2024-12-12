@@ -1,15 +1,7 @@
 use std::collections::BTreeMap;
 
-pub struct Server {
-    pub id: String,
-    pub port: String,
-}
-
-impl Server {
-    pub fn new(id: String, port: String) -> Self {
-        Server { id, port }
-    }
-}
+use super::hash_util::hash_key;
+// use std::collections::HashMap;
 
 /// Manages servers and their virtual nodes on the hash ring.
 pub struct HashRing {
@@ -25,7 +17,7 @@ impl HashRing {
         }
     }
 
-    pub fn add_server(&mut self, server: Server) {
+    pub fn add_server(&mut self, server: crate::server::Server) {
         for i in 0..self.replicas {
             let vnode_key = format!("{}-{}", server.id, i);
             let hash = hash_key(&vnode_key);
@@ -33,7 +25,7 @@ impl HashRing {
         }
     }
 
-    pub fn remove_server(&mut self, server: Server) {
+    pub fn remove_server(&mut self, server: crate::server::Server) {
         for i in 0..self.replicas {
             let vnode_key = format!("{}-{}", server.id, i);
             let hash = hash_key(&vnode_key);
