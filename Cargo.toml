@@ -5,10 +5,16 @@ edition = "2021"
 
 [dependencies]
 zmq = "0.10"
+chrono = { version = "0.4", features = ["serde"] }
+serde = "1.0"
+serde_derive = "1.0"
+atomicwrites = "0.4.4"
+failure = "0.1.8"
+structopt = "0.3.26"
 serde_json = "1.0"
 sha2 = "0.10"
 uuid = { version = "1.1", features = ["v4"] }
-rusqlite = "0.29.0"
+rusqlite = "0.32.1"
 
 [[bin]]
 name = "client"
@@ -17,3 +23,6 @@ path = "src/client.rs"
 [[bin]]
 name = "main"
 path = "src/main.rs"
+
+
+
