@@ -8,9 +8,12 @@ use std::collections::HashMap;
 use shopping_list::hash::hash_ring::HashRing;
 use shopping_list::server::Server;
 
+
+
 pub struct Router {
     context: zmq::Context,
     main_socket: zmq::Socket,
+    pub_socket: zmq::Socket,
     list_server_map: HashMap<String, Vec<String>>,
     servers: Arc<Mutex<HashMap<String, String>>>,
     hash_ring: HashRing,
@@ -27,6 +30,10 @@ impl Router {
         let context = Context::new();
         let main_socket = context.socket(zmq::REP).expect("Failed to create REP socket");
         main_socket.bind("tcp://*:5555").expect("Failed to bind socket");
+
+        let pub_socket = context.socket(zmq::PUB).expect("Failed to create PUB socket");
+        pub_socket.bind("tcp://*:5556").expect("Failed to bind PUB socket");
+
         //initialize list server map that maps a list_id to the servers it is stored on
         let list_server_map: HashMap<String, Vec<String>> = HashMap::new();
         let servers: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
@@ -36,6 +43,7 @@ impl Router {
         Router {
             context,
             main_socket,
+            pub_socket,
             list_server_map: HashMap::new(),
             servers: Arc::new(Mutex::new(HashMap::new())),
             hash_ring,
