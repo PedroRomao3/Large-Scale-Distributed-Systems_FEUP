@@ -55,7 +55,7 @@ struct ShoppingListItem {
 
 /// The Convergent Replicated Shopping List
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NamedShoppingList {
+pub struct NamedShoppingList {//TODO: add uuid and name
     source_id: SourceId,
     added: HashMap<String, ShoppingListItem>,
     /// Tombstone set
@@ -65,7 +65,8 @@ pub struct NamedShoppingList {
 #[derive(Debug, PartialEq)]
 pub enum ItemStatus {
     Available(i64), // Quantity available
-    Bought,           // In tombstone set
+    Bought,         // Quantity was decremented to 0
+    BoughtForever,  // Item was removed, inserted in the tombstone set
 }
 
 impl NamedShoppingList {
@@ -91,7 +92,7 @@ impl NamedShoppingList {
                 pn_counter: PNCounter::new(),
             });
 
-        item.pn_counter.increment(self.source_id.clone(), quantity);
+        item.pn_counter.increment(self.source_id.clone(), quantity);//TODO: fix src id(should be user id)
         true
     }
 
@@ -136,15 +137,15 @@ impl NamedShoppingList {
             item.pn_counter.merge(&other_item.pn_counter);
         }
 
-        self.removed.extend(other.removed.iter().cloned());
+        self.removed.extend(other.removed.iter().cloned()); //cloned is not the only option her
     }
 
-    pub fn items(&self) -> Vec<(&str, ItemStatus)> {
+    pub fn items(&self) -> Vec<(&str, ItemStatus)> {//check
         self.added
             .iter()
             .map(|(name, item)| {
                 let status = if self.removed.contains(name) {
-                    ItemStatus::Bought
+                    ItemStatus::BoughtForever
                 } else {
                     let quantity = item.pn_counter.value();
                     if quantity > 0 {
@@ -155,7 +156,7 @@ impl NamedShoppingList {
                 };
                 (name.as_str(), status)
             })
-            .filter(|(_, status)| matches!(status, ItemStatus::Available(_) | ItemStatus::Bought))
+            .filter(|(_, status)| matches!(status, ItemStatus::Available(_) | ItemStatus::BoughtForever | ItemStatus::Bought))
             .collect()
     }
 }
@@ -173,17 +174,31 @@ mod tests {
         list_2.add("Bananas", 3);
 
         list_1.merge(&list_2);
+        {
+            let bana_items: Vec<_> = list_1
+                .items()
+                .into_iter() // Use into_iter() instead of iter()
+                .filter(|(name, _)| *name == "Bananas")
+                .collect();
+            assert_eq!(bana_items.len(), 1);
+
+            let (_, status) = &bana_items[0]; // Reference the tuple
+            assert_eq!(status, &ItemStatus::Available(8));
+        }
+        list_2.del("Bananas");
+        list_1.merge(&list_2);
 
         let bana_items: Vec<_> = list_1
             .items()
             .into_iter() // Use into_iter() instead of iter()
             .filter(|(name, _)| *name == "Bananas")
             .collect();
+        let (_, status) = &bana_items[0];
         assert_eq!(bana_items.len(), 1);
-
-        let (_, status) = &bana_items[0]; // Reference the tuple
-        assert_eq!(status, &ItemStatus::Available(8));
+        assert_eq!(status, &ItemStatus::BoughtForever);
     }
+
+    //TODO:implement read/write trait for list
 
     #[test]
     fn test_tombstone_behavior() {
@@ -202,7 +217,7 @@ mod tests {
             .find(|(name, _)| *name == "Apples")
             .map(|(_, status)| status);
 
-        assert_eq!(apple_status, Some(&ItemStatus::Sold));
+        assert_eq!(apple_status, Some(&ItemStatus::BoughtForever));
     }
 
     #[test]
@@ -249,13 +264,13 @@ mod tests {
         item.pn_counter.decrement(source2.clone(), 2);
 
         let item = list_2.added.get_mut("Bananas").unwrap();
-        item.pn_counter.decrement(source3.clone(), 1);
+        item.pn_counter.decrement(source3.clone(), 10);
 
         list_1.merge(&list_2);
 
         let items: HashMap<_, _> = list_1.items().into_iter().collect();
 
         assert_eq!(items.get("Apples"), Some(&ItemStatus::Available(12)));
-        assert_eq!(items.get("Bananas"), Some(&ItemStatus::Available(9)));
+        assert_eq!(items.get("Bananas"), Some(&ItemStatus::Bought));
     }
 }

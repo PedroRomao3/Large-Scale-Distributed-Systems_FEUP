@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::env;
 use zmq;
 
-fn main() {
+fn main() {//TODO: follow list to incorporate CRDT
     // get command-line arguments
     let args: Vec<String> = env::args().collect();
 
