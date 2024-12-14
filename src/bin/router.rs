@@ -1,226 +1,222 @@
-use std::sync::Arc;
-use std::sync::Mutex;
-use zmq::Context;
-use zmq::Message;
-use serde_json::{Value, json};
-use uuid::Uuid;
+use serde_json::{json, Value};
+use shopping_list::ListId;
+use shopping_list::hash::hash_ring::{HashRing, Server, ServerId};
+use shopping_list::NamedShoppingList;
 use std::collections::HashMap;
-use shopping_list::hash::hash_ring::HashRing;
-use shopping_list::server::Server;
-
-
+use zmq::Context;
 
 pub struct Router {
     context: zmq::Context,
-    main_socket: zmq::Socket,
-    pub_socket: zmq::Socket,
-    list_server_map: HashMap<String, Vec<String>>,
-    servers: Arc<Mutex<HashMap<String, String>>>,
+    client_socket: zmq::Socket,
+    server_sockets: HashMap<ServerId, zmq::Socket>,
+    list_server_map: HashMap<ListId, Vec<ServerId>>,
     hash_ring: HashRing,
-} 
-
-    fn main() {
-        let mut router = Router::new(3);
-        router.handle_requests();
-    }
+}
 
 impl Router {
-
     pub fn new(replicas: u32) -> Self {
         let context = Context::new();
-        let main_socket = context.socket(zmq::REP).expect("Failed to create REP socket");
-        main_socket.bind("tcp://*:5555").expect("Failed to bind socket");
-
-        let pub_socket = context.socket(zmq::PUB).expect("Failed to create PUB socket");
-        pub_socket.bind("tcp://*:5556").expect("Failed to bind PUB socket");
-
-        //initialize list server map that maps a list_id to the servers it is stored on
-        let list_server_map: HashMap<String, Vec<String>> = HashMap::new();
-        let servers: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
-
-        let hash_ring = HashRing::new(replicas);
+        let client_socket = context
+            .socket(zmq::ROUTER)
+            .expect("Failed to create ROUTER socket");
+        client_socket
+            .bind("tcp://*:5555")
+            .expect("Failed to bind client socket");
 
         Router {
             context,
-            main_socket,
-            pub_socket,
+            client_socket,
+            server_sockets: HashMap::new(),
             list_server_map: HashMap::new(),
-            servers: Arc::new(Mutex::new(HashMap::new())),
-            hash_ring,
+            hash_ring: HashRing::new(replicas),
         }
     }
 
-    pub fn add_server_to_ring(&mut self, server: Server) {
-        self.hash_ring.add_server(server);
-    }
+    pub fn add_server(&mut self, addr: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let server = Server::new();
+        let server_id = server.id.clone();
 
-    pub fn generate_unique_id() -> String {
-        Uuid::new_v4().to_string()
+        let socket = self.context.socket(zmq::DEALER)?;
+        socket.connect(addr)?;
+
+        self.server_sockets.insert(server_id.clone(), socket);
+        self.hash_ring.add_server(server);
+        Ok(())
     }
 
     pub fn handle_requests(&mut self) {
         loop {
-            // Receive request from client
-            let client_request = self.main_socket.recv_string(0).expect("Failed to receive request");
-
-            // Parse the client request
-            let client_request = client_request.unwrap_or_else(|_| "".to_string());
-            if client_request.is_empty() {
-                println!("Empty request body. Skipping.");
+            let msg = self.client_socket
+                .recv_multipart(0)
+                .expect("Failed to receive message");
+    
+            if msg.len() < 3 {
+                println!("Invalid message format");
                 continue;
             }
-
-            println!("Received request: {}", client_request);
-
-            // Attempt to parse the request
-            let parsed_request: Value = match serde_json::from_str(&client_request) {
+    
+            let client_id = msg[0].clone();
+            let request = match String::from_utf8(msg[2].clone()) {
+                Ok(req) => req,
+                Err(_) => continue,
+            };
+    
+            let parsed_request: Value = match serde_json::from_str(&request) {
                 Ok(json) => json,
-                Err(err) => {
-                    eprintln!("Invalid request format: {}", err);
-                    self.main_socket
-                        .send(Message::from("Invalid request format"), 0)
-                        .expect("Failed to send error response");
+                Err(e) => {
+                    self.send_error_to_client(&client_id, &format!("Invalid JSON: {}", e));
                     continue;
                 }
             };
-
-            // Process the action in the request
-            let action = parsed_request["action"].as_str().unwrap_or("");
-            println!("Action is: {}", action);
-
-            // Match the action and call the appropriate handler
-            match action {
-                "create_list" => {
-                    let response = self.handle_create_list(&parsed_request);
-                    self.send_response(response);
-                }
-                "access_list" => self.handle_access_list(&parsed_request),
-                "add_item" => self.handle_add_item(&parsed_request),
-                "remove_item" => self.handle_remove_item(&parsed_request),
-                "remove_list" => self.handle_remove_list(&parsed_request),
-                _ => {
-                    eprintln!("Unknown action: {}", action);
-                    self.main_socket
-                        .send(Message::from("Unknown action"), 0)
-                        .expect("Failed to send error response");
-                }
+    
+            if let Err(e) = match parsed_request["action"].as_str() {
+                Some("create") => self.handle_create_list(&client_id, &parsed_request),
+                Some("update") => self.handle_update_list(&client_id, &parsed_request),
+                Some("access") => self.handle_access_list(&client_id, &parsed_request),
+                _ => Err("Unknown action".into()),
+            } {
+                self.send_error_to_client(&client_id, &e.to_string());
             }
         }
     }
 
-    fn handle_create_list(&mut self, request: &Value) -> Value {
-        let unique_list_id = Router::generate_unique_id();
-        let items: Vec<(String, u32)> = request["items"]
-            .as_array()
-            .unwrap_or(&vec![])
-            .iter()
-            .filter_map(|v| {
-                let name = v["name"].as_str()?.to_string();
-                let quantity = v["quantity"].as_u64()? as u32;
-                Some((name, quantity))
-            })
-            .collect();
+    fn handle_create_list(&mut self, client_id: &[u8], request: &Value) -> Result<(), Box<dyn std::error::Error>> {
+        let list: NamedShoppingList = serde_json::from_value(request["list"].clone())?;
+        let list_id = list.get_id();
+    
+        let servers = self.hash_ring.get_servers_for_key(&list_id, 3)
+            .ok_or("No servers available")?;
+    
+        self.list_server_map.insert(list_id.clone(), servers.clone());
+    
+        for server_id in servers {
+            if let Some(socket) = self.server_sockets.get(&server_id) {
+                let server_msg = json!({
+                    "action": "create",
+                    "list_id": list_id,
+                    "list": list,
+                    "user_id": request["user_id"],
+                });
+    
+                socket.send_multipart(&[server_msg.to_string().as_bytes()], 0)?;
+            }
+        }
+    
+        let response = json!({
+            "status": "success",
+            "list_id": list_id,
+            "message": "List created and distributed"
+        });
+    
+        self.send_response_to_client(client_id, &response);
+        Ok(())
+    }
 
-    
-        /* if let Some(primary_server) = self.hash_ring.get_server(&unique_list_id) {
-            let replicas = self.hash_ring.get_replicas(primary_server);
+    fn handle_update_list(&mut self, client_id: &[u8], request: &Value) -> Result<(), Box<dyn std::error::Error>> {
+        let list: NamedShoppingList = serde_json::from_value(request["list"].clone())?;
+        let list_id = list.get_id();
 
-            println!("Primary server found: {}", primary_server);
-            println!("Available servers: {:?}", self.servers.keys());
-    
-            let mut server_list = vec![primary_server.clone()];
-            server_list.extend(replicas);
-    
-            self.list_server_map.insert(unique_list_id.clone(), server_list.clone());
-            println!("List Server Map:");
-            for (list_id, servers) in &self.list_server_map {
-                println!("List ID: {}", list_id);
-                for server in servers {
-                    println!(" - {}", server);
+        let servers = self.list_server_map.get(&list_id)
+            .ok_or("List not found")?
+            .clone();
+
+        let mut success_count = 0;
+
+        for server_id in &servers {
+            if let Some(socket) = self.server_sockets.get(server_id) {
+                let server_msg = json!({
+                    "action": "update",
+                    "list_id": list_id,
+                    "list": list,
+                    "user_id": request["user_id"]
+                });
+
+                socket.send_multipart(&[server_msg.to_string().as_bytes()], 0)?;
+
+                let mut items = [socket.as_poll_item(zmq::POLLIN)];
+                if zmq::poll(&mut items, 5000)? > 0 && items[0].is_readable() {
+                    let response = socket.recv_multipart(0)?;
+                    if response.len() > 0 {
+                        let ack: Value = serde_json::from_slice(&response[0])?;
+                        if ack["status"] == "success" {
+                            success_count += 1;
+                        }
+                    }
                 }
             }
-    
-            if let Some(server) = self.hash_ring.get_mut(primary_server) {
-                server.add_list(unique_list_id.clone(), items.clone());
-                println!("Server Debug:");
-                server.debug_lists();
-            } else {
-                println!("Server not found");
-            }
-    
-            json!({
+        }
+
+        if success_count > servers.len() / 2 {
+            let response = json!({
                 "status": "success",
-                "message": "List created successfully",
-                "unique_list_id": unique_list_id,
-                "servers": server_list
-            })
+                "message": "List updated"
+            });
+            self.send_response_to_client(client_id, &response);
+            Ok(())
         } else {
-            json!({
-                "status": "error",
-                "message": "No servers available"
-            })
-        } */
-       return json!({
-            "status": "success",
-            "message": "List created successfully",
-            "unique_list_id": unique_list_id
-        });
+            Err("Failed to get quorum acknowledgment".into())
+        }
     }
-        
+
+    fn handle_access_list(&mut self, client_id: &[u8], request: &Value) -> Result<(), Box<dyn std::error::Error>> {
+        let list_id: ListId = serde_json::from_value(request["list_id"].clone())?;
     
+        let servers = match self.list_server_map.get(&list_id) {
+            Some(servers) => servers.clone(),
+            None => {
+                match self.hash_ring.get_servers_for_key(&list_id, 3) {
+                    Some(s) => {
+                        let servers = s.clone();
+                        self.list_server_map.insert(list_id.clone(), servers.clone());
+                        servers
+                    }
+                    None => return Err("List not found".into())
+                }
+            }
+        };
     
-
-    fn handle_access_list(&self, request: &Value) {
-        let unique_list_id = request["list_id"].as_str().unwrap_or("");
-        let response = json!({
-            "status": "success",
-            "message": "Accessed list",
-            "unique_list_id": unique_list_id
-        });
-        self.send_response(response);
+        for server_id in &servers {
+            if let Some(socket) = self.server_sockets.get(server_id) {
+                let server_msg = json!({
+                    "action": "access",
+                    "list_id": list_id,
+                    "user_id": request["user_id"]
+                });
+    
+                socket.send_multipart(&[server_msg.to_string().as_bytes()], 0)?;
+    
+                let mut items = [socket.as_poll_item(zmq::POLLIN)];
+                if zmq::poll(&mut items, 5000)? > 0 && items[0].is_readable() {
+                    if let Ok(response) = socket.recv_multipart(0) {
+                        if let Ok(response_json) = serde_json::from_slice::<Value>(&response[0]) {
+                            self.send_response_to_client(client_id, &response_json);
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        }
+    
+        Err("No servers available".into())
     }
 
-    fn handle_add_item(&self, request: &Value) {
-        let item_name = request["item_name"].as_str().unwrap_or("");
-        // let quantity be a integer value extracted from the request field "quantity"
-        let quantity = request["quantity"].as_i64().unwrap_or(1);
-        let item_id = "item_id"; // Placeholder for actual item ID logic
-        let response = json!({
-            "status": "success",
-            "message": "Item added to list",
-            "item_name": item_name,
-            "item_id": item_id,
-            "quantity": quantity
-        });
-        self.send_response(response);
-    }
-
-    fn handle_remove_item(&self, request: &Value) {
-        let item_id = request["item_id"].as_str().unwrap_or("");
-        let response = json!({
-            "status": "success",
-            "message": "Item removed from list",
-            "item_id": item_id
-        });
-        self.send_response(response);
-    }
-
-    fn handle_remove_list(&self, request: &Value) {
-        let list_id = request["list_id"].as_str().unwrap_or("");
-        let response = json!({
-            "status": "success",
-            "message": "List removed successfully",
-            "list_id": list_id
-        });
-        self.send_response(response);
-    }
-
-    fn send_response(&self, response: Value) {
-        println!("Sending response: {}", response);
-        self.main_socket
-            .send(response.to_string().as_bytes(), 0)
+    fn send_response_to_client(&self, client_id: &[u8], response: &Value) {
+        self.client_socket
+            .send_multipart(&[client_id, &[], response.to_string().as_bytes()], 0)
             .expect("Failed to send response");
-
-        println!("Response sent");
     }
+
+    fn send_error_to_client(&self, client_id: &[u8], error: &str) {
+        let response = json!({
+            "status": "error",
+            "message": error,
+        });
+        self.send_response_to_client(client_id, &response);
+    }
+}
+
+fn main() {
+    let mut router = Router::new(3);
+    //maybe add hardcoded servers
+    router.handle_requests();
 }

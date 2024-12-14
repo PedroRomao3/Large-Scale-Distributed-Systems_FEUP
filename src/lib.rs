@@ -4,10 +4,9 @@ pub mod hash {
     pub mod hash_util;
 }
 pub mod database;
-pub mod server {
-    pub mod server;
-    pub use server::Server;
-}
 
 pub mod shoppinglist;
 pub use shoppinglist::NamedShoppingList;
+pub use shoppinglist::ItemStatus;
+pub use shoppinglist::UserId;
+pub use shoppinglist::ListId;

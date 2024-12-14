@@ -1,47 +1,139 @@
+use serde_json::{json, Value};
+use shopping_list::{NamedShoppingList, ListId};
+use std::collections::HashMap;
 use std::env;
-use zmq::Context;
+use zmq::{Context, Socket};
+use uuid::Uuid;
 
-use shopping_list::server::Server;
+#[derive(Debug, Clone, Hash, Eq, PartialEq)]
+pub struct ServerId(Uuid);
 
-fn main() {
-    // get command-line arguments
+impl ServerId {
+    fn new() -> Self {
+        ServerId(Uuid::new_v4())
+    }
+
+    fn to_string(&self) -> String {
+        self.0.to_string()
+    }
+}
+
+pub struct CrdtServer {
+    socket: Socket,
+    lists: HashMap<ListId, NamedShoppingList>,
+    server_id: ServerId,
+}
+
+impl CrdtServer {
+    pub fn new(port: &str) -> Result<Self, zmq::Error> {
+        let context = Context::new();
+        let socket = context.socket(zmq::REP)?;
+        socket.bind(&format!("tcp://*:{}", port))?;
+
+        Ok(CrdtServer {
+            socket,
+            lists: HashMap::new(),
+            server_id: ServerId::new(),
+        })
+    }
+
+        pub fn run(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        println!("Server {} running...", self.server_id.to_string());
+        
+        loop {
+            // Handle ZMQ message reception properly
+            let message = self.socket.recv_msg(0)?;
+            let request = String::from_utf8(message.to_vec())?;
+            
+            let request: Value = match serde_json::from_str(&request) {
+                Ok(req) => req,
+                Err(e) => {
+                    self.send_error(&format!("Invalid JSON: {}", e))?;
+                    continue;
+                }
+            };
+    
+            let result = match request["action"].as_str() {
+                Some("create") => self.handle_create(&request),
+                Some("update") => self.handle_update(&request),
+                Some("access") => self.handle_access(&request),
+                _ => self.send_error("Unknown action"),
+            };
+    
+            if let Err(e) = result {
+                self.send_error(&e.to_string())?;
+            }
+        }
+    }
+
+    fn handle_create(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
+        let list: NamedShoppingList = serde_json::from_value(request["list"].clone())?;
+        let list_id = list.get_id();
+        
+        self.lists.insert(list_id.clone(), list);
+        
+        let response = json!({
+            "status": "success",
+            "message": "List created"
+        });
+        
+        self.socket.send(&response.to_string(), 0)?;
+        Ok(())
+    }
+
+    fn handle_update(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
+        let list: NamedShoppingList = serde_json::from_value(request["list"].clone())?;
+        let list_id = list.get_id();
+        
+        if let Some(current_list) = self.lists.get_mut(&list_id) {
+            current_list.merge(&list);
+            
+            let response = json!({
+                "status": "success",
+                "message": "List updated"
+            });
+            
+            self.socket.send(&response.to_string(), 0)?;
+            Ok(())
+        } else {
+            Err("List not found".into())
+        }
+    }
+
+    fn handle_access(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
+        let list_id: ListId = serde_json::from_value(request["list_id"].clone())?;
+        
+        if let Some(list) = self.lists.get(&list_id) {
+            let response = json!({
+                "status": "success",
+                "list": list
+            });
+            
+            self.socket.send(&response.to_string(), 0)?;
+            Ok(())
+        } else {
+            Err("List not found".into())
+        }
+    }
+
+    fn send_error(&self, message: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let response = json!({
+            "status": "error",
+            "message": message
+        });
+        
+        self.socket.send(&response.to_string(), 0)?;
+        Ok(())
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
-
     if args.len() != 2 {
-        eprintln!("Usage: cargo run --bin server <port>");
+        eprintln!("Usage: {} <port>", args[0]);
         std::process::exit(1);
     }
 
-    let port = &args[1];
-
-    println!("Server has been initialized on port {}", port);
-
-    let _server = Server::new("server_id".to_string(), port.to_string());
-    
-    // TODO: initialize router
-    // Router::add_server_to_ring(server);
-
-    let _server = Server::new("server_id".to_string(), port.to_string());
-
-    // Initialize ZeroMQ context and SUB socket
-    let context = Context::new();
-    let sub_socket = context.socket(zmq::SUB).expect("Failed to create SUB socket");
-    sub_socket.connect(&format!("tcp://localhost:{}", port)).expect("Failed to connect to PUB socket");
-    sub_socket.set_subscribe(b"").expect("Failed to subscribe");
-
-    // Server logic to handle incoming messages
-    loop {
-        let message = sub_socket.recv_string(0).expect("Failed to receive message");
-        let message = message.unwrap_or_else(|_| "".to_string());
-        if message.is_empty() {
-            println!("Empty message. Skipping.");
-            continue;
-        }
-
-        println!("Received message: {}", message);
-
-        // Handle the message (e.g., update the database, etc.)
-    }
-
-    // server logic goes here...
+    let mut server = CrdtServer::new(&args[1])?;
+    server.run()
 }

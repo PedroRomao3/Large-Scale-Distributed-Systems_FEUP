@@ -3,16 +3,18 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct SourceId(pub Uuid);
+pub struct ListId(pub Uuid);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct UserId(pub Uuid);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct PNCounter {
-    positive: HashMap<SourceId, u64>,
-    negative: HashMap<SourceId, u64>,
+    positive: HashMap<UserId, u64>,
+    negative: HashMap<UserId, u64>,
 }
 
 impl PNCounter {
-    /// Create a new empty PN Counter
     fn new() -> Self {
         PNCounter {
             positive: HashMap::new(),
@@ -20,11 +22,11 @@ impl PNCounter {
         }
     }
 
-    fn increment(&mut self, source_id: SourceId, value: u64) {
+    fn increment(&mut self, source_id: UserId, value: u64) {
         *self.positive.entry(source_id).or_insert(0) += value;
     }
 
-    fn decrement(&mut self, source_id: SourceId, value: u64) {
+    fn decrement(&mut self, source_id: UserId, value: u64) {
         *self.negative.entry(source_id).or_insert(0) += value;
     }
 
@@ -55,14 +57,16 @@ struct ShoppingListItem {
 
 /// The Convergent Replicated Shopping List
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NamedShoppingList {//TODO: add uuid and name
-    source_id: SourceId,
-    added: HashMap<String, ShoppingListItem>,
+pub struct NamedShoppingList {
+    list_id: ListId,
+    name : String,
+    items_counters: HashMap<String, ShoppingListItem>,
     /// Tombstone set
     removed: HashSet<String>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+
 pub enum ItemStatus {
     Available(i64), // Quantity available
     Bought,         // Quantity was decremented to 0
@@ -70,67 +74,64 @@ pub enum ItemStatus {
 }
 
 impl NamedShoppingList {
-    pub fn new() -> Self {
+    pub fn new(name: String) -> Self {
         NamedShoppingList {
-            source_id: SourceId(Uuid::new_v4()),
-            added: HashMap::new(),
+            list_id: ListId(Uuid::new_v4()),
+            items_counters: HashMap::new(),
+            name,
             removed: HashSet::new(),
         }
     }
-
-    pub fn add(&mut self, item_name: &str, quantity: u64) -> bool {
+    pub fn get_id(&self) -> &ListId {
+        &self.list_id
+    }
+    pub fn add(&mut self, item_name: &str, quantity: u64, user_id: UserId) -> bool {
         // Check if the item is in the removed set
         if self.removed.contains(item_name) {
             return false;
         }
 
         let item = self
-            .added
+            .items_counters
             .entry(item_name.to_string())
             .or_insert(ShoppingListItem {
                 name: item_name.to_string(),
                 pn_counter: PNCounter::new(),
             });
 
-        item.pn_counter.increment(self.source_id.clone(), quantity);//TODO: fix src id(should be user id)
+        item.pn_counter.increment(user_id, quantity);
         true
     }
 
-    pub fn add_from_source(&mut self, item_name: &str, quantity: u64, source_id: SourceId) -> bool {
-        // Check if the item is in the removed set
-        if self.removed.contains(item_name) {
+    pub fn decrease_quantity(&mut self, item_name: &str, quantity: u64, user_id: UserId) -> bool {
+        if self.removed.contains(item_name) || !self.items_counters.contains_key(item_name) {
+            //item removed or not added
             return false;
         }
 
-        let item = self
-            .added
-            .entry(item_name.to_string())
-            .or_insert(ShoppingListItem {
-                name: item_name.to_string(),
-                pn_counter: PNCounter::new(),
-            });
-
-        item.pn_counter.increment(source_id, quantity);
+        let item = self.items_counters.get_mut(item_name).unwrap();
+        item.pn_counter.decrement(user_id, quantity);
         true
-    }
+    }    
 
     pub fn del(&mut self, item_name: &str) -> bool {
-        // First check if item exists in added or was already removed
-        let exists = self.added.contains_key(item_name) || self.removed.contains(item_name);
+        if !self.items_counters.contains_key(item_name) {
+            return false;
+        }
         // Then add to tombstone set
         self.removed.insert(item_name.to_string());
-        exists
+        true
     }
 
     pub fn merge(&mut self, other: &Self) {
-        for (name, other_item) in &other.added {
+        for (name, other_item) in &other.items_counters {
             // Skip if the item is in the local removed set
             if self.removed.contains(name) {
                 continue;
             }
 
             // Get or create the item, merging quantities
-            let item = self.added.entry(name.clone()).or_insert(ShoppingListItem {
+            let item = self.items_counters.entry(name.clone()).or_insert(ShoppingListItem {
                 name: name.clone(),
                 pn_counter: PNCounter::new(),
             });
@@ -141,7 +142,7 @@ impl NamedShoppingList {
     }
 
     pub fn items(&self) -> Vec<(&str, ItemStatus)> {//check
-        self.added
+        self.items_counters
             .iter()
             .map(|(name, item)| {
                 let status = if self.removed.contains(name) {
@@ -165,13 +166,32 @@ impl NamedShoppingList {
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn test_decrease_quantity() {
+        let mut list = NamedShoppingList::new("test".into());
+        let user_id = UserId(Uuid::new_v4());
+        
+        // Add items first
+        list.add("Apples", 10, user_id.clone());
+        
+        // Decrease quantity
+        assert!(list.decrease_quantity("Apples", 3, user_id.clone()));
+        
+        // Verify quantity
+        let items = list.items();
+        assert_eq!(items[0], ("Apples", ItemStatus::Available(7)));
+        
+        // Test decreasing non-existent item
+        assert!(!list.decrease_quantity("Bananas", 1, user_id));
+    }
     #[test]
     fn test_unique_items() {
-        let mut list_1 = NamedShoppingList::new();
-        let mut list_2 = NamedShoppingList::new();
+        let mut list_1 = NamedShoppingList::new(String::from("list_1"));
+        let mut list_2 = NamedShoppingList::new(String::from("list_2"));
 
-        list_1.add("Bananas", 5);
-        list_2.add("Bananas", 3);
+        list_1.add("Bananas", 5, UserId(Uuid::new_v4()));
+        list_2.add("Bananas", 3, UserId(Uuid::new_v4()));
 
         list_1.merge(&list_2);
         {
@@ -190,7 +210,7 @@ mod tests {
 
         let bana_items: Vec<_> = list_1
             .items()
-            .into_iter() // Use into_iter() instead of iter()
+            .into_iter() 
             .filter(|(name, _)| *name == "Bananas")
             .collect();
         let (_, status) = &bana_items[0];
@@ -202,12 +222,12 @@ mod tests {
 
     #[test]
     fn test_tombstone_behavior() {
-        let mut list_1 = NamedShoppingList::new();
-        let mut list_2 = NamedShoppingList::new();
+        let mut list_1 = NamedShoppingList::new(String::from("list_1"));
+        let mut list_2 = NamedShoppingList::new(String::from("list_2"));
 
-        list_1.add("Apples", 5);
+        list_1.add("Apples", 5, UserId(Uuid::new_v4()));
         list_1.del("Apples");
-        list_2.add("Apples", 3);
+        list_2.add("Apples", 3, UserId(Uuid::new_v4()));
 
         list_1.merge(&list_2);
 
@@ -222,15 +242,15 @@ mod tests {
 
     #[test]
     fn test_merge_different_source_counts() {
-        let mut list_1 = NamedShoppingList::new();
-        let mut list_2 = NamedShoppingList::new();
-        let source1 = SourceId(Uuid::new_v4());
-        let source2 = SourceId(Uuid::new_v4());
-        let source3 = SourceId(Uuid::new_v4());
+        let mut list_1 = NamedShoppingList::new(String::from("list_1"));
+        let mut list_2 = NamedShoppingList::new(String::from("list_2"));
+        let source1 = UserId(Uuid::new_v4());
+        let source2 = UserId(Uuid::new_v4());
+        let source3 = UserId(Uuid::new_v4());
 
-        list_1.add_from_source("Bananas", 5, source1.clone());
-        list_1.add_from_source("Bananas", 3, source2.clone());
-        list_2.add_from_source("Bananas", 2, source3.clone());
+        list_1.add("Bananas", 5, source1.clone());
+        list_1.add("Bananas", 3, source2.clone());
+        list_2.add("Bananas", 2, source3.clone());
 
         list_1.merge(&list_2);
 
@@ -245,25 +265,25 @@ mod tests {
 
     #[test]
     fn test_crdt_with_decrements() {
-        let mut list_1 = NamedShoppingList::new();
-        let mut list_2 = NamedShoppingList::new();
-        let source1 = SourceId(Uuid::new_v4());
-        let source2 = SourceId(Uuid::new_v4());
-        let source3 = SourceId(Uuid::new_v4());
+        let mut list_1 = NamedShoppingList::new(String::from("list_1"));
+        let mut list_2 = NamedShoppingList::new(String::from("list_2"));
+        let source1 = UserId(Uuid::new_v4());
+        let source2 = UserId(Uuid::new_v4());
+        let source3 = UserId(Uuid::new_v4());
 
-        list_1.add_from_source("Apples", 10, source1.clone());
-        list_1.add_from_source("Bananas", 8, source1.clone());
+        list_1.add("Apples", 10, source1.clone());
+        list_1.add("Bananas", 8, source1.clone());
 
-        let item = list_1.added.get_mut("Apples").unwrap();
+        let item = list_1.items_counters.get_mut("Apples").unwrap();
         item.pn_counter.decrement(source2.clone(), 3);
 
-        list_2.add_from_source("Apples", 5, source3.clone());
-        list_2.add_from_source("Bananas", 2, source2.clone());
+        list_2.add("Apples", 5, source3.clone());
+        list_2.add("Bananas", 2, source2.clone());
 
-        let item = list_2.added.get_mut("Apples").unwrap();
+        let item = list_2.items_counters.get_mut("Apples").unwrap();
         item.pn_counter.decrement(source2.clone(), 2);
 
-        let item = list_2.added.get_mut("Bananas").unwrap();
+        let item = list_2.items_counters.get_mut("Bananas").unwrap();
         item.pn_counter.decrement(source3.clone(), 10);
 
         list_1.merge(&list_2);
@@ -272,5 +292,51 @@ mod tests {
 
         assert_eq!(items.get("Apples"), Some(&ItemStatus::Available(12)));
         assert_eq!(items.get("Bananas"), Some(&ItemStatus::Bought));
+    }
+
+    #[test]
+
+    fn test_item_status_serde() {
+        // Test Available variant
+        let status = ItemStatus::Available(42);
+        let serialized = serde_json::to_string(&status).unwrap();
+        let deserialized: ItemStatus = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(status, deserialized);
+
+        // Test Bought variant
+        let status = ItemStatus::Bought;
+        let serialized = serde_json::to_string(&status).unwrap();
+        let deserialized: ItemStatus = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(status, deserialized);
+
+        // Test BoughtForever variant
+        let status = ItemStatus::BoughtForever;
+        let serialized = serde_json::to_string(&status).unwrap();
+        let deserialized: ItemStatus = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(status, deserialized);
+    }
+    #[test]
+    fn test_list_serde() {
+        let mut list = NamedShoppingList::new("Test List".into());
+        let user1 = UserId(Uuid::new_v4());
+        let user2 = UserId(Uuid::new_v4());
+    
+        list.add("Apples", 5, user1.clone());
+        list.add("Bananas", 3, user2.clone());
+        list.decrease_quantity("Bananas", 3, user1.clone());
+        list.add("Oranges", 1, user1.clone());
+        list.del("Oranges"); 
+    
+        let serialized = serde_json::to_string(&list).unwrap();
+        let deserialized: NamedShoppingList = serde_json::from_str(&serialized).unwrap();
+    
+        // Rest of assertions remain same
+        let original_items: HashMap<_, _> = list.items().into_iter().collect();
+        let deserialized_items: HashMap<_, _> = deserialized.items().into_iter().collect();
+        assert_eq!(original_items, deserialized_items);
+    
+        assert_eq!(original_items.get("Apples"), Some(&ItemStatus::Available(5)));
+        assert_eq!(original_items.get("Bananas"), Some(&ItemStatus::Bought));
+        assert_eq!(original_items.get("Oranges"), Some(&ItemStatus::BoughtForever));
     }
 }
