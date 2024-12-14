@@ -1,9 +1,9 @@
 use serde_json::{json, Value};
-use shopping_list::{NamedShoppingList, ListId};
+use shopping_list::{ListId, NamedShoppingList};
 use std::collections::HashMap;
 use std::env;
-use zmq::{Context, Socket};
 use uuid::Uuid;
+use zmq::{Context, Socket};
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
 pub struct ServerId(Uuid);
@@ -28,7 +28,9 @@ impl CrdtServer {
     pub fn new(port: &str) -> Result<Self, zmq::Error> {
         let context = Context::new();
         let socket = context.socket(zmq::REP)?;
-        socket.bind(&format!("tcp://*:{}", port))?;
+        socket.bind(&format!("tcp://127.0.0.1:{}", port))?;
+
+        println!("Server binding to port {}", port); // Debug print
 
         Ok(CrdtServer {
             socket,
@@ -37,30 +39,59 @@ impl CrdtServer {
         })
     }
 
-        pub fn run(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        println!("Server {} running...", self.server_id.to_string());
-        
+    pub fn run(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        println!("Server {} running on socket...", self.server_id.to_string());
+
         loop {
-            // Handle ZMQ message reception properly
-            let message = self.socket.recv_msg(0)?;
-            let request = String::from_utf8(message.to_vec())?;
-            
-            let request: Value = match serde_json::from_str(&request) {
-                Ok(req) => req,
+            println!("Waiting for message...");
+            let message = self.socket.recv_multipart(0)?;
+            println!("Received raw message of size: {}", message.len());
+
+            // for (i, part) in message.iter().enumerate() {
+            //     if let Ok(str_part) = String::from_utf8(part.to_vec()) {
+            //         println!("Part {}: {}", i, str_part);
+            //     } else {
+            //         println!("Part {}: (binary data)", i);
+            //     }
+            // }
+            let request = match String::from_utf8(message[0].to_vec()) {
+                Ok(req) => {
+                    println!("Parsed message: {}", req);
+                    req
+                }
                 Err(e) => {
+                    println!("Failed to parse message as UTF-8: {}", e);
+                    self.send_error("Invalid message encoding")?;
+                    continue;
+                }
+            };
+
+            let request: Value = match serde_json::from_str(&request) {
+                Ok(req) => {
+                    println!("Parsed JSON: {:?}", req);
+                    req
+                }
+                Err(e) => {
+                    println!("Failed to parse JSON: {}", e);
                     self.send_error(&format!("Invalid JSON: {}", e))?;
                     continue;
                 }
             };
-    
+
+            println!("Processing action: {}", request["action"]);
+
             let result = match request["action"].as_str() {
                 Some("create") => self.handle_create(&request),
                 Some("update") => self.handle_update(&request),
                 Some("access") => self.handle_access(&request),
-                _ => self.send_error("Unknown action"),
+                action => {
+                    println!("Unknown action: {:?}", action);
+                    self.send_error("Unknown action")
+                }
             };
-    
+
             if let Err(e) = result {
+                println!("Error handling request: {}", e);
                 self.send_error(&e.to_string())?;
             }
         }
@@ -69,30 +100,31 @@ impl CrdtServer {
     fn handle_create(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
         let list: NamedShoppingList = serde_json::from_value(request["list"].clone())?;
         let list_id = list.get_id();
-        
+
         self.lists.insert(list_id.clone(), list);
-        
+
         let response = json!({
             "status": "success",
             "message": "List created"
         });
-        
+
         self.socket.send(&response.to_string(), 0)?;
+        println!("done");
         Ok(())
     }
 
     fn handle_update(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
         let list: NamedShoppingList = serde_json::from_value(request["list"].clone())?;
         let list_id = list.get_id();
-        
+
         if let Some(current_list) = self.lists.get_mut(&list_id) {
             current_list.merge(&list);
-            
+
             let response = json!({
                 "status": "success",
                 "message": "List updated"
             });
-            
+
             self.socket.send(&response.to_string(), 0)?;
             Ok(())
         } else {
@@ -102,13 +134,15 @@ impl CrdtServer {
 
     fn handle_access(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
         let list_id: ListId = serde_json::from_value(request["list_id"].clone())?;
-        
+        //print the id and the list
+        println!("List ID: {:?}", list_id);
+        println!("List: {:?}", self.lists.get(&list_id));
         if let Some(list) = self.lists.get(&list_id) {
             let response = json!({
                 "status": "success",
                 "list": list
             });
-            
+
             self.socket.send(&response.to_string(), 0)?;
             Ok(())
         } else {
@@ -121,8 +155,10 @@ impl CrdtServer {
             "status": "error",
             "message": message
         });
-        
-        self.socket.send(&response.to_string(), 0)?;
+
+        println!("Sending error response: {}", response.to_string());
+        self.socket
+            .send_multipart(&[response.to_string().as_bytes()], 0)?;
         Ok(())
     }
 }
