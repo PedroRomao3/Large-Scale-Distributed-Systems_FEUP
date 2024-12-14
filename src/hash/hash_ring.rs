@@ -1,10 +1,10 @@
+use crate::ListId;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::collections::hash_map::DefaultHasher;
 use uuid::Uuid;
-use crate::ListId;
 
-#[derive(Debug, Clone, Hash, Eq, PartialEq)]
+#[derive(Debug, Clone, Hash, Eq, PartialEq, serde::Deserialize)]
 pub struct ServerId(Uuid);
 
 impl ServerId {
@@ -31,9 +31,9 @@ impl Server {
 }
 
 pub struct HashRing {
-    ring: BTreeMap<u64, ServerId>,
-    replicas: u32,
-    servers: HashSet<ServerId>,
+    pub ring: BTreeMap<u64, ServerId>,
+    pub replicas: u32,
+    pub servers: HashSet<ServerId>,
 }
 
 impl HashRing {
@@ -52,15 +52,14 @@ impl HashRing {
     }
 
     pub fn add_server(&mut self, server: Server) {
-        let server_id = server.id;
-        self.servers.insert(server_id.clone());
-
-        // Add virtual nodes
         for i in 0..self.replicas {
-            let vnode_key = format!("{}-{}", server_id.to_string(), i);
+            let vnode_key = format!("{}-{}", server.id.to_string(), i);
             let hash = Self::hash_key(&vnode_key);
-            self.ring.insert(hash, server_id.clone());
+            self.ring.insert(hash, server.id.clone());
         }
+        self.servers.insert(server.id.clone());
+        println!("Added server to hash ring: {:?}", server.id);
+        println!("Current hash ring: {:?}", self.ring);
     }
 
     pub fn remove_server(&mut self, server_id: &ServerId) {
@@ -130,7 +129,7 @@ mod tests {
         let mut ring = HashRing::new(3);
         let server = Server::new();
         ring.add_server(server.clone());
-        
+
         assert_eq!(ring.server_count(), 1);
         assert!(ring.has_server(&server.id));
     }
@@ -139,7 +138,7 @@ mod tests {
     fn test_server_distribution() {
         let mut ring = HashRing::new(3);
         let servers: Vec<_> = (0..3).map(|_| Server::new()).collect();
-        
+
         for server in servers.iter() {
             ring.add_server(server.clone());
         }

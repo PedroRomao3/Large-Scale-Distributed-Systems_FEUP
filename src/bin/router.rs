@@ -32,7 +32,7 @@ impl Router {
         }
     }
 
-    pub fn add_server(&mut self, addr: &str) -> Result<(), Box<dyn std::error::Error>> {
+    /* pub fn add_server(&mut self, addr: &str) -> Result<(), Box<dyn std::error::Error>> {
         let server = Server::new();
         let server_id = server.id.clone();
 
@@ -41,6 +41,114 @@ impl Router {
 
         self.server_sockets.insert(server_id.clone(), socket);
         self.hash_ring.add_server(server);
+        Ok(())
+    } */
+
+    pub fn handle_requests(&mut self) {
+        loop {
+            let msg = self
+                .client_socket
+                .recv_multipart(0)
+                .expect("Failed to receive message");
+
+            if msg[1].len() < 3 {
+                println!("Invalid message format");
+                continue;
+            }
+
+            let client_id = msg[0].clone();
+            let request = match String::from_utf8(msg[1].clone()) {
+                Ok(req) => req,
+                Err(_) => continue,
+            };
+
+            let parsed_request: Value = match serde_json::from_str(&request) {
+                Ok(json) => json,
+                Err(e) => {
+                    self.send_error_to_client(&client_id, &format!("Invalid JSON: {}", e));
+                    continue;
+                }
+            };
+
+            println!("Received request: {}", parsed_request);
+
+            if let Err(e) = match parsed_request["action"].as_str() {
+                Some("register") => self.handle_register_server(&parsed_request),
+                Some("create") => self.handle_create_list(&client_id, &parsed_request),
+                Some("update") => self.handle_update_list(&client_id, &parsed_request),
+                Some("access") => self.handle_access_list(&client_id, &parsed_request),
+                _ => Err("Unknown action".into()),
+            } {
+                self.send_error_to_client(&client_id, &e.to_string());
+            }
+        }
+    }
+
+    fn handle_register_server(
+        &mut self,
+        request: &Value,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let server_id: ServerId =
+            serde_json::from_str(request["server_id"].as_str().ok_or("Missing server_id")?)?;
+        let address = request["address"].as_str().ok_or("Missing address")?;
+
+        let socket = self.context.socket(zmq::DEALER)?;
+        socket.connect(address)?;
+
+        self.server_sockets.insert(server_id.clone(), socket);
+        self.hash_ring.add_server(Server { id: server_id });
+
+        println!("Registered server: {}", address);
+        Ok(())
+    }
+
+    fn handle_create_list(
+        &mut self,
+        client_id: &[u8],
+        request: &Value,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        //does reach here
+
+        let list: NamedShoppingList = serde_json::from_value(request["list"].clone())?;
+        let list_id = list.get_id();
+
+        println!("Shopping list: {:?}", list);
+        println!(
+            "Hash Ring number of servers: {:?}",
+            self.hash_ring.servers.len()
+        );
+
+        let servers = self
+            .hash_ring
+            .get_servers_for_key(&list_id, 3)
+            .ok_or("No servers available")?;
+
+        self.list_server_map
+            .insert(list_id.clone(), servers.clone());
+
+        //but does not here
+        println!("Current list_server map: {:?}", self.list_server_map);
+
+        for server_id in servers {
+            if let Some(socket) = self.server_sockets.get(&server_id) {
+                let server_msg = json!({
+                    "action": "create",
+                    "list_id": list_id,
+                    "list": list,
+                    "user_id": request["user_id"],
+                });
+
+                socket.send_multipart(&[server_msg.to_string().as_bytes()], 0)?;
+            }
+        }
+
+        let response = json!({
+            "status": "success",
+            "list_id": list_id,
+            "message": "List created and distributed"
+        });
+
+        self.send_response_to_client(client_id, &response);
         Ok(())
     }
 
@@ -96,86 +204,6 @@ impl Router {
         }
     }
 
-    pub fn handle_requests(&mut self) {
-        loop {
-            println!("Request Handling");
-            let msg = self
-                .client_socket
-                .recv_multipart(0)
-                .expect("Failed to receive message");
-
-            if msg[1].len() < 3 {
-                println!("Invalid message format");
-                continue;
-            }
-            println!("Msg len OK");
-            let client_id = msg[0].clone();
-            let request = match String::from_utf8(msg[1].clone()) {
-                Ok(req) => req,
-                Err(_) => continue,
-            };
-
-            println!("Request from utf8 OK");
-            let parsed_request: Value = match serde_json::from_str(&request) {
-                Ok(json) => json,
-                Err(e) => {
-                    self.send_error_to_client(&client_id, &format!("Invalid JSON: {}", e));
-                    continue;
-                }
-            };
-
-            if let Err(e) = match parsed_request["action"].as_str() {
-                Some("create") => self.handle_create_list(&client_id, &parsed_request),
-                Some("update") => self.handle_update_list(&client_id, &parsed_request),
-                Some("access") => self.handle_access_list(&client_id, &parsed_request),
-                _ => Err("Unknown action".into()),
-            } {
-                self.send_error_to_client(&client_id, &e.to_string());
-            }
-        }
-    }
-
-    fn handle_create_list(
-        &mut self,
-        client_id: &[u8],
-        request: &Value,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let list: NamedShoppingList = serde_json::from_value(request["list"].clone())?;
-        let list_id = list.get_id();
-        println!("List ID: {:?}", list_id);
-
-        let servers = self
-            .hash_ring
-            .get_servers_for_key(&list_id, 3)
-            .ok_or("No servers available")?;
-
-        self.list_server_map
-            .insert(list_id.clone(), servers.clone());
-
-        for server_id in servers {
-            if let Some(socket) = self.server_sockets.get(&server_id) {
-                let server_msg = json!({
-                    "action": "create",
-                    "list_id": list_id,
-                    "list": list,
-                    "user_id": request["user_id"],
-                });
-
-                socket.send_multipart(&[&[], server_msg.to_string().as_bytes()], 0)?;
-                println!("Sent create to :: {:?}", server_id);
-            }
-        }
-
-        let response = json!({
-            "status": "success",
-            "list_id": list_id,
-            "message": "List created and distributed"
-        });
-
-        self.send_response_to_client(client_id, &response);
-        Ok(())
-    }
-
     fn handle_access_list(
         &mut self,
         client_id: &[u8],
@@ -226,7 +254,6 @@ impl Router {
                 if poll_result > 0 && items[0].is_readable() {
                     match socket.recv_multipart(0) {
                         Ok(response) => {
-
                             if !response.is_empty() {
                                 match serde_json::from_slice::<Value>(&response[1]) {
                                     Ok(response_json) => {
@@ -272,10 +299,6 @@ impl Router {
 
 fn main() {
     let mut router = Router::new(1);
-    //maybe add hardcoded servers
-    router
-        .add_server("tcp://127.0.0.1:5556")
-        .expect("Failed to add server 1");
 
     println!("Router started on port 5555. Connected to servers.");
     router.handle_requests();
