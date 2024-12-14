@@ -30,14 +30,29 @@ impl CrdtServer {
         let socket = context.socket(zmq::REP)?;
         socket.bind(&format!("tcp://*:{}", port))?;
 
+        // Create a DEALER socket to communicate with the router
+        let dealer_socket = context.socket(zmq::DEALER)?;
+        dealer_socket.connect("tcp://localhost:5555")?;
+
+        // Generate server_id once
+        let server_id = ServerId::new();
+
+        // Send registration message to the router
+        let registration_msg = json!({
+            "action": "register",
+            "server_id": server_id.to_string(),
+            "address": format!("tcp://localhost:{}", port)
+        });
+        dealer_socket.send(registration_msg.to_string().as_bytes(), 0)?;
+
         Ok(CrdtServer {
             socket,
             lists: HashMap::new(),
-            server_id: ServerId::new(),
+            server_id, // Use the same server_id here
         })
     }
 
-        pub fn run(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn run(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         println!("Server {} running...", self.server_id.to_string());
         
         loop {
@@ -52,6 +67,8 @@ impl CrdtServer {
                     continue;
                 }
             };
+
+            println!("Received request on server: {}", request);
     
             let result = match request["action"].as_str() {
                 Some("create") => self.handle_create(&request),

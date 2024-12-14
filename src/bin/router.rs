@@ -32,7 +32,7 @@ impl Router {
         }
     }
 
-    pub fn add_server(&mut self, addr: &str) -> Result<(), Box<dyn std::error::Error>> {
+    /* pub fn add_server(&mut self, addr: &str) -> Result<(), Box<dyn std::error::Error>> {
         let server = Server::new();
         let server_id = server.id.clone();
 
@@ -42,7 +42,7 @@ impl Router {
         self.server_sockets.insert(server_id.clone(), socket);
         self.hash_ring.add_server(server);
         Ok(())
-    }
+    } */
 
     pub fn handle_requests(&mut self) {
         loop {
@@ -69,9 +69,10 @@ impl Router {
                 }
             };
 
-            println!("Received request: {}", parsed_request);
+            println!("Received request: {}", parsed_request);   
     
             if let Err(e) = match parsed_request["action"].as_str() {
+                Some("register") => self.handle_register_server(&parsed_request),
                 Some("create") => self.handle_create_list(&client_id, &parsed_request),
                 Some("update") => self.handle_update_list(&client_id, &parsed_request),
                 Some("access") => self.handle_access_list(&client_id, &parsed_request),
@@ -82,14 +83,36 @@ impl Router {
         }
     }
 
+    fn handle_register_server(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
+        let server_id: ServerId = serde_json::from_str(request["server_id"].as_str().ok_or("Missing server_id")?)?;
+        let address = request["address"].as_str().ok_or("Missing address")?;
+
+        let socket = self.context.socket(zmq::DEALER)?;
+        socket.connect(address)?;
+
+        self.server_sockets.insert(server_id.clone(), socket);
+        self.hash_ring.add_server(Server { id: server_id });
+
+        println!("Registered server: {}", address);
+        Ok(())
+    }
+
     fn handle_create_list(&mut self, client_id: &[u8], request: &Value) -> Result<(), Box<dyn std::error::Error>> {
+        //does reach here
+        
         let list: NamedShoppingList = serde_json::from_value(request["list"].clone())?;
         let list_id = list.get_id();
+
+        println!("Shopping list: {:?}", list);
+        println!("Hash Ring number of servers: {:?}", self.hash_ring.servers.len());
     
         let servers = self.hash_ring.get_servers_for_key(&list_id, 3)
             .ok_or("No servers available")?;
     
         self.list_server_map.insert(list_id.clone(), servers.clone());
+
+        //but does not here
+        println!("Current list_server map: {:?}", self.list_server_map);
     
         for server_id in servers {
             if let Some(socket) = self.server_sockets.get(&server_id) {
