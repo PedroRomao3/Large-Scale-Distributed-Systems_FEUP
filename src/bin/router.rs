@@ -50,13 +50,13 @@ impl Router {
                 .recv_multipart(0)
                 .expect("Failed to receive message");
     
-            if msg.len() < 3 {
+            if msg[1].len() < 3 {
                 println!("Invalid message format");
                 continue;
             }
     
             let client_id = msg[0].clone();
-            let request = match String::from_utf8(msg[2].clone()) {
+            let request = match String::from_utf8(msg[1].clone()) {
                 Ok(req) => req,
                 Err(_) => continue,
             };
@@ -68,6 +68,8 @@ impl Router {
                     continue;
                 }
             };
+
+            println!("Received request: {}", parsed_request);
     
             if let Err(e) = match parsed_request["action"].as_str() {
                 Some("create") => self.handle_create_list(&client_id, &parsed_request),
