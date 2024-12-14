@@ -34,7 +34,7 @@ impl CrdtServer {
 
         // Create a DEALER socket to communicate with the router
         let dealer_socket = context.socket(zmq::DEALER)?;
-        dealer_socket.connect("tcp://localhost:5555")?;
+        dealer_socket.connect("tcp://127.0.0.1:5555")?;
 
         // Generate server_id once
         let server_id = ServerId::new();
@@ -43,10 +43,10 @@ impl CrdtServer {
         let registration_msg = json!({
             "action": "register",
             "server_id": server_id.to_string(),
-            "address": format!("tcp://localhost:{}", port)
+            "address": format!("tcp://127.0.0.1:{}", port)
         });
         dealer_socket.send(registration_msg.to_string().as_bytes(), 0)?;
-
+        // TODO: Receive the response
         Ok(CrdtServer {
             socket,
             lists: HashMap::new(),

@@ -92,7 +92,10 @@ impl Client {
             "user_id": self.user_id.0.to_string()
         }))?;
 
-        self.send_request(&request)?;
+
+        let response = self.send_request(&request)?;
+        let response_data = serde_json::from_slice::<Value>(&response)?;
+        println!("response_data: {:?}", response_data);
         self.current_list = Some(list);
         Ok(())
     }

@@ -3,8 +3,8 @@ use shopping_list::hash::hash_ring::{HashRing, Server, ServerId};
 use shopping_list::ListId;
 use shopping_list::NamedShoppingList;
 use std::collections::HashMap;
+use uuid::Uuid;
 use zmq::Context;
-
 pub struct Router {
     context: zmq::Context,
     client_socket: zmq::Socket,
@@ -88,13 +88,43 @@ impl Router {
         &mut self,
         request: &Value,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let server_id: ServerId =
-            serde_json::from_str(request["server_id"].as_str().ok_or("Missing server_id")?)?;
-        let address = request["address"].as_str().ok_or("Missing address")?;
+        // Get and validate server_id
+        let server_id_str = request["server_id"].as_str().ok_or_else(|| {
+            println!("Missing server_id in request");
+            "Missing server_id"
+        })?;
 
-        let socket = self.context.socket(zmq::DEALER)?;
-        socket.connect(address)?;
+        let uuid = Uuid::parse_str(server_id_str).map_err(|e| {
+            println!("Failed to parse UUID: {}", e);
+            e
+        })?;
 
+        let server_id = ServerId::from_uuid(uuid);
+
+        // Get and validate address
+        let address = request["address"].as_str().ok_or_else(|| {
+            println!("Missing address in request");
+            "Missing address"
+        })?;
+
+        // Create socket
+        let socket = match self.context.socket(zmq::DEALER) {
+            Ok(s) => s,
+            Err(e) => {
+                println!("Failed to create DEALER socket: {}", e);
+                return Err(e.into());
+            }
+        };
+
+        // Connect socket
+        if let Err(e) = socket.connect(address) {
+            println!("Failed to connect to {}: {}", address, e);
+            return Err(e.into());
+        }
+
+        println!("Socket connected successfully");
+
+        // Update state
         self.server_sockets.insert(server_id.clone(), socket);
         self.hash_ring.add_server(Server { id: server_id });
 
@@ -138,7 +168,11 @@ impl Router {
                     "user_id": request["user_id"],
                 });
 
-                socket.send_multipart(&[server_msg.to_string().as_bytes()], 0)?;
+                socket.send_multipart(&[&[], server_msg.to_string().as_bytes()], 0)?;
+                let mut items = [socket.as_poll_item(zmq::POLLIN)];
+                if zmq::poll(&mut items, 5000)? > 0 && items[0].is_readable() {
+                    let _ = socket.recv_multipart(0)?; // Read and discard response TODO: Check response
+                }
             }
         }
 
@@ -177,7 +211,7 @@ impl Router {
                     "user_id": request["user_id"]
                 });
 
-                socket.send_multipart(&[server_msg.to_string().as_bytes()], 0)?;
+                socket.send_multipart(&[ &[], server_msg.to_string().as_bytes()], 0)?;
 
                 let mut items = [socket.as_poll_item(zmq::POLLIN)];
                 if zmq::poll(&mut items, 5000)? > 0 && items[0].is_readable() {

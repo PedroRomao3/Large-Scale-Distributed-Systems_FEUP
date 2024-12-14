@@ -12,6 +12,10 @@ impl ServerId {
         ServerId(Uuid::new_v4())
     }
 
+    pub fn from_uuid(uuid: Uuid) -> Self {
+        ServerId(uuid)
+    }
+
     pub fn to_string(&self) -> String {
         self.0.to_string()
     }
