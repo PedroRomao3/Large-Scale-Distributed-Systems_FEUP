@@ -45,12 +45,14 @@ impl ServerId {
 pub enum ServerError {
     Network(zmq::Error),
     Serialization(serde_json::Error),
+    Io(std::io::Error),
 }
 impl fmt::Display for ServerError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             ServerError::Network(e) => write!(f, "Network error: {}", e),
             ServerError::Serialization(e) => write!(f, "Serialization error: {}", e),
+            ServerError::Io(e) => write!(f, "IO error: {}", e),
         }
     }
 }
@@ -61,44 +63,17 @@ impl Error for ServerError {
         match self {
             ServerError::Network(e) => Some(e),
             ServerError::Serialization(e) => Some(e),
-        }
-    }
-}
-impl From<zmq::Error> for ServerError {
-    fn from(err: zmq::Error) -> Self {
-        ServerError::Network(err)
-    }
-}
-
-impl From<serde_json::Error> for ServerError {
-    fn from(err: serde_json::Error) -> Self {
-        ServerError::Serialization(err)
-    }
-}
-
-#[derive(Debug)]
-pub enum ServerError {
-    Network(zmq::Error),
-    Serialization(serde_json::Error),
-}
-impl fmt::Display for ServerError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            ServerError::Network(e) => write!(f, "Network error: {}", e),
-            ServerError::Serialization(e) => write!(f, "Serialization error: {}", e),
+            ServerError::Io(e) => Some(e),
         }
     }
 }
 
-// Implement Error trait
-impl Error for ServerError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            ServerError::Network(e) => Some(e),
-            ServerError::Serialization(e) => Some(e),
-        }
+impl From<std::io::Error> for ServerError {
+    fn from(err: std::io::Error) -> Self {
+        ServerError::Io(err)
     }
 }
+
 impl From<zmq::Error> for ServerError {
     fn from(err: zmq::Error) -> Self {
         ServerError::Network(err)
@@ -119,7 +94,7 @@ pub struct CrdtServer {
 }
 
 impl CrdtServer {
-    pub fn new(port: &str, db_path: &str) -> Result<Self, ServerError> {
+    pub fn new(port: &str) -> Result<Self, ServerError> {
         let context = Context::new();
         let socket = context.socket(zmq::REP)?;
         socket.bind(&format!("tcp://127.0.0.1:{}", port))?;

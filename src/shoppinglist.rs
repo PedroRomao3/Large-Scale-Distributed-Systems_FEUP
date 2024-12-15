@@ -122,7 +122,6 @@ pub struct FileBackedShoppingList<T: ReadWriteShoppingList> {
 }
 
 impl<T: ReadWriteShoppingList> FileBackedShoppingList<T> {
-    /// Creates a new `FileBackedShoppingList`.
     pub fn new(shopping_list: T, filename: PathBuf) -> Self {
         FileBackedShoppingList {
             shopping_list,
@@ -130,7 +129,6 @@ impl<T: ReadWriteShoppingList> FileBackedShoppingList<T> {
         }
     }
 
-    /// Loads a shopping list from a file.
     pub fn load(filename: &Path) -> Result<Self, Error> {
         let file = File::open(filename)?;
         let reader = BufReader::new(file);
@@ -141,30 +139,25 @@ impl<T: ReadWriteShoppingList> FileBackedShoppingList<T> {
         })
     }
 
-    /// Saves the shopping list to a file atomically.
     pub fn save(&self) -> Result<(), Error> {
         let temp_filename = self.filename.with_extension("tmp");
         let temp_file = File::create(&temp_filename)?;
         let writer = BufWriter::new(temp_file);
 
         self.shopping_list.to_writer(writer)?;
-        // Rename to atomically replace the original file
         std::fs::rename(temp_filename, &self.filename)?;
 
         Ok(())
     }
 
-    /// Provides access to the inner shopping list.
     pub fn get_list(&self) -> &T {
         &self.shopping_list
     }
 
-    /// Provides mutable access to the inner shopping list.
     pub fn get_list_mut(&mut self) -> &mut T {
         &mut self.shopping_list
     }
 
-    /// Merges another shopping list into this one and saves.
     pub fn merge_and_save(&mut self, other: &Self) -> Result<(), Error> {
         self.shopping_list.merge(&other.shopping_list);
         self.save()
