@@ -10,3 +10,8 @@ pub use shoppinglist::NamedShoppingList;
 pub use shoppinglist::ItemStatus;
 pub use shoppinglist::UserId;
 pub use shoppinglist::ListId;
+
+mod client;
+pub use client::*;
+
+
