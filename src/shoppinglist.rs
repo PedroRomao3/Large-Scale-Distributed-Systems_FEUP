@@ -2,6 +2,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 use std::fmt;
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Write, Read, Error};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ListId(pub Uuid);
@@ -112,10 +115,6 @@ impl ReadWriteShoppingList for NamedShoppingList {
         self.removed.extend(other.removed.iter().cloned());
     }
 }
-
-use std::fs::{File, OpenOptions};
-use std::io::{BufReader, BufWriter, Write, Read, Error};
-use std::path::{Path, PathBuf};
 
 pub struct FileBackedShoppingList<T: ReadWriteShoppingList> {
     shopping_list: T,

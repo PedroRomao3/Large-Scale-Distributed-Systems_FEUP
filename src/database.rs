@@ -1,7 +1,4 @@
 use rusqlite::{params, Connection, Result};
-use rusqlite::OptionalExtension;
-use serde_json::Value;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
