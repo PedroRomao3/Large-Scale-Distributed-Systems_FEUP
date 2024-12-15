@@ -1,12 +1,17 @@
 use serde_json::{json, Value};
-use shopping_list::{ListId, NamedShoppingList};
+use shopping_list::{ListId, NamedShoppingList, ReadWriteShoppingList, FileBackedShoppingList};
 use std::collections::HashMap;
 use std::env;
 use uuid::Uuid;
 use shopping_list::types::Request;
 use zmq::{Context, Socket};
 use std::error::Error;
-use std::fmt;
+use std::fmt;use shopping_list::database::ServerDatabase;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+use std::path::PathBuf;
+
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
 pub struct ServerId(Uuid);
 
@@ -17,6 +22,10 @@ impl ServerId {
 
     fn to_string(&self) -> String {
         self.0.to_string()
+    }
+
+    pub fn from_string(id: &str) -> Result<Self, uuid::Error> {
+        Uuid::parse_str(id).map(ServerId)
     }
 }
 
@@ -57,12 +66,13 @@ impl From<serde_json::Error> for ServerError {
 
 pub struct CrdtServer {
     socket: Socket,
-    lists: HashMap<ListId, NamedShoppingList>,
+    lists: Arc<Mutex<HashMap<ListId, FileBackedShoppingList<NamedShoppingList>>>>,
     server_id: ServerId,
+    db: ServerDatabase,
 }
 
 impl CrdtServer {
-    pub fn new(port: &str) -> Result<Self, ServerError> {
+    pub fn new(port: &str, db_path: &str) -> Result<Self, ServerError> {
         let context = Context::new();
         let socket = context.socket(zmq::REP)?;
         socket.bind(&format!("tcp://127.0.0.1:{}", port))?;
@@ -71,7 +81,7 @@ impl CrdtServer {
 
         // Create DEALER socket for registration
         let dealer_socket = context.socket(zmq::DEALER)?;
-        dealer_socket.connect("tcp://127.0.0.1:5555")?;
+        dealer_socket.connect("tcp://localhost:5555")?;
 
         // Generate server_id
         let server_id = ServerId::new();
@@ -102,51 +112,45 @@ impl CrdtServer {
 
         Ok(CrdtServer {
             socket,
-            lists: HashMap::new(),
+            lists: Arc::new(Mutex::new(HashMap::new())),
             server_id,
+            db,
         })
     }
 
     pub fn run(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        println!("Server {} running on socket...", self.server_id.to_string());
+        println!("Server {} running...", self.server_id.to_string());
+
+        // Clone the Arc<Mutex<>> to move into the thread
+        let lists_clone = Arc::clone(&self.lists);
+        let db_clone = self.db.clone();
+
+        // Spawn a background thread for periodic updates
+        thread::spawn(move || {
+            loop {
+                thread::sleep(Duration::from_secs(60)); // Adjust the duration as needed
+
+                let lists = lists_clone.lock().unwrap();
+                for (list_id, list) in lists.iter() {
+                    let list_data = serde_json::to_string(list.get_list()).unwrap();
+                    db_clone.update_list(&list_id.to_string(), &list_data).unwrap();
+                }
+                println!("Periodic update completed.");
+            }
+        });
 
         loop {
-            println!("Waiting for message...");
-            let message = self.socket.recv_multipart(0)?;
-            println!("Received raw message of size: {}", message.len());
-
-            // for (i, part) in message.iter().enumerate() {
-            //     if let Ok(str_part) = String::from_utf8(part.to_vec()) {
-            //         println!("Part {}: {}", i, str_part);
-            //     } else {
-            //         println!("Part {}: (binary data)", i);
-            //     }
-            // }
-            let request = match String::from_utf8(message[0].to_vec()) {
-                Ok(req) => {
-                    println!("Parsed message: {}", req);
-                    req
-                }
-                Err(e) => {
-                    println!("Failed to parse message as UTF-8: {}", e);
-                    self.send_error("Invalid message encoding")?;
-                    continue;
-                }
-            };
+            // Handle ZMQ message reception properly
+            let message = self.socket.recv_msg(0)?;
+            let request = String::from_utf8(message.to_vec())?;
 
             let request: Value = match serde_json::from_str(&request) {
-                Ok(req) => {
-                    println!("Parsed JSON: {:?}", req);
-                    req
-                }
+                Ok(req) => req,
                 Err(e) => {
-                    println!("Failed to parse JSON: {}", e);
                     self.send_error(&format!("Invalid JSON: {}", e))?;
                     continue;
                 }
             };
-
-            println!("Processing action: {}", request["action"]);
 
             println!("Received request on server: {}", request);
 
@@ -154,14 +158,10 @@ impl CrdtServer {
                 Some("create") => self.handle_create(&request),
                 Some("update") => self.handle_update(&request),
                 Some("access") => self.handle_access(&request),
-                action => {
-                    println!("Unknown action: {:?}", action);
-                    self.send_error("Unknown action")
-                }
+                _ => self.send_error("Unknown action"),
             };
 
             if let Err(e) = result {
-                println!("Error handling request: {}", e);
                 self.send_error(&e.to_string())?;
             }
         }
@@ -170,31 +170,46 @@ impl CrdtServer {
     fn handle_create(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
         let list: NamedShoppingList = serde_json::from_value(request["list"].clone())?;
         let list_id = list.get_id();
-
-        self.lists.insert(list_id.clone(), list);
-
+    
+        let filename = format!("{}.json", list_id.to_string());
+        let file_backed_list = FileBackedShoppingList::new(list.clone(), PathBuf::from(filename));
+    
+        let mut lists = self.lists.lock().unwrap();
+        lists.insert(list_id.clone(), file_backed_list);
+    
+        // Save to database
+        let list_data = serde_json::to_string(&list)?;
+        self.db.insert_list(&list_id.to_string(), list.get_name(), &list_data)?;
+    
         let response = json!({
             "status": "success",
             "message": "List created"
         });
-
+    
         self.socket.send(&response.to_string(), 0)?;
-        println!("done");
         Ok(())
     }
 
     fn handle_update(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
         let list: NamedShoppingList = serde_json::from_value(request["list"].clone())?;
         let list_id = list.get_id();
-
-        if let Some(current_list) = self.lists.get_mut(&list_id) {
-            current_list.merge(&list);
-
+    
+        let mut lists = self.lists.lock().unwrap();
+        if let Some(file_backed_list) = lists.get_mut(&list_id) {
+            file_backed_list.get_list_mut().merge(&list);
+    
+            // Save to file
+            file_backed_list.save()?;
+    
+            // Save to database
+            let list_data = serde_json::to_string(file_backed_list.get_list())?;
+            self.db.update_list(&list_id.to_string(), &list_data)?;
+    
             let response = json!({
                 "status": "success",
                 "message": "List updated"
             });
-
+    
             self.socket.send(&response.to_string(), 0)?;
             Ok(())
         } else {
@@ -204,19 +219,37 @@ impl CrdtServer {
 
     fn handle_access(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
         let list_id: ListId = serde_json::from_value(request["list_id"].clone())?;
-        //print the id and the list
-        println!("List ID: {:?}", list_id);
-        println!("List: {:?}", self.lists.get(&list_id));
-        if let Some(list) = self.lists.get(&list_id) {
+    
+        let lists = self.lists.lock().unwrap();
+        if let Some(file_backed_list) = lists.get(&list_id) {
             let response = json!({
                 "status": "success",
-                "list": list
+                "list": file_backed_list.get_list()
             });
-
+    
             self.socket.send(&response.to_string(), 0)?;
             Ok(())
         } else {
-            Err("List not found".into())
+            // Load from database if not in memory
+            drop(lists); // Release the lock before accessing the database
+            if let Some((name, data)) = self.db.get_list(&list_id.to_string())? {
+                let list: NamedShoppingList = serde_json::from_str(&data)?;
+                let filename = format!("{}.json", list_id.to_string());
+                let file_backed_list = FileBackedShoppingList::new(list.clone(), PathBuf::from(filename));
+    
+                let mut lists = self.lists.lock().unwrap();
+                lists.insert(list_id.clone(), file_backed_list);
+    
+                let response = json!({
+                    "status": "success",
+                    "list": list
+                });
+    
+                self.socket.send(&response.to_string(), 0)?;
+                Ok(())
+            } else {
+                Err("List not found".into())
+            }
         }
     }
 
@@ -226,11 +259,10 @@ impl CrdtServer {
             "message": message
         });
 
-        println!("Sending error response: {}", response.to_string());
-        self.socket
-            .send_multipart(&[response.to_string().as_bytes()], 0)?;
+        self.socket.send(&response.to_string(), 0)?;
         Ok(())
     }
+
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -240,6 +272,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(1);
     }
 
-    let mut server = CrdtServer::new(&args[1])?;
+    let mut server = CrdtServer::new(&args[1], "../database/server_0.db")?;
     server.run()
 }

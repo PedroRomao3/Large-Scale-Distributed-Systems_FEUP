@@ -1,9 +1,16 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
+use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ListId(pub Uuid);
+
+impl fmt::Display for ListId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct UserId(pub Uuid);
@@ -66,7 +73,6 @@ pub struct NamedShoppingList {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
-
 pub enum ItemStatus {
     Available(i64), // Quantity available
     Bought,         // Quantity was decremented to 0
@@ -95,14 +101,14 @@ impl ReadWriteShoppingList for NamedShoppingList {
             if self.removed.contains(name) {
                 continue;
             }
-    
+
             let item = self.items_counters.entry(name.clone()).or_insert(ShoppingListItem {
                 name: name.clone(),
                 pn_counter: PNCounter::new(),
             });
             item.pn_counter.merge(&other_item.pn_counter);
         }
-    
+
         self.removed.extend(other.removed.iter().cloned());
     }
 }
@@ -180,6 +186,10 @@ impl NamedShoppingList {
 
     pub fn get_id(&self) -> &ListId {
         &self.list_id
+    }
+
+    pub fn get_name(&self) -> &str {
+        &self.name
     }
 
     pub fn add(&mut self, item_name: &str, quantity: u64, user_id: UserId) -> bool {
