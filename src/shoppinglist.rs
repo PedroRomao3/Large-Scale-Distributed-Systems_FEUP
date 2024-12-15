@@ -1,9 +1,19 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
+use std::fmt;
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Write, Read, Error};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ListId(pub Uuid);
+
+impl fmt::Display for ListId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct UserId(pub Uuid);
@@ -66,27 +76,115 @@ pub struct NamedShoppingList {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
-
 pub enum ItemStatus {
     Available(i64), // Quantity available
     Bought,         // Quantity was decremented to 0
     BoughtForever,  // Item was removed, inserted in the tombstone set
 }
 
+pub trait ReadWriteShoppingList: Sized {
+    fn from_reader(read: impl Read) -> Result<Self, Error>;
+    fn to_writer(&self, write: impl Write) -> Result<(), Error>;
+    fn merge(&mut self, other: &Self);
+}
+
+impl ReadWriteShoppingList for NamedShoppingList {
+    fn from_reader(read: impl Read) -> Result<Self, Error> {
+        let list = serde_json::from_reader(read)?;
+        Ok(list)
+    }
+
+    fn to_writer(&self, write: impl Write) -> Result<(), Error> {
+        serde_json::to_writer(write, &self)?;
+        Ok(())
+    }
+
+    fn merge(&mut self, other: &Self) {
+        for (name, other_item) in &other.items_counters {
+            if self.removed.contains(name) {
+                continue;
+            }
+
+            let item = self.items_counters.entry(name.clone()).or_insert(ShoppingListItem {
+                name: name.clone(),
+                pn_counter: PNCounter::new(),
+            });
+            item.pn_counter.merge(&other_item.pn_counter);
+        }
+
+        self.removed.extend(other.removed.iter().cloned());
+    }
+}
+
+pub struct FileBackedShoppingList<T: ReadWriteShoppingList> {
+    shopping_list: T,
+    filename: PathBuf,
+}
+
+impl<T: ReadWriteShoppingList> FileBackedShoppingList<T> {
+    pub fn new(shopping_list: T, filename: PathBuf) -> Self {
+        FileBackedShoppingList {
+            shopping_list,
+            filename,
+        }
+    }
+
+    pub fn load(filename: &Path) -> Result<Self, Error> {
+        let file = File::open(filename)?;
+        let reader = BufReader::new(file);
+        let shopping_list = T::from_reader(reader)?;
+        Ok(Self {
+            shopping_list,
+            filename: filename.to_path_buf(),
+        })
+    }
+
+    pub fn save(&self) -> Result<(), Error> {
+        let temp_filename = self.filename.with_extension("tmp");
+        let temp_file = File::create(&temp_filename)?;
+        let writer = BufWriter::new(temp_file);
+
+        self.shopping_list.to_writer(writer)?;
+        std::fs::rename(temp_filename, &self.filename)?;
+
+        Ok(())
+    }
+
+    pub fn get_list(&self) -> &T {
+        &self.shopping_list
+    }
+
+    pub fn get_list_mut(&mut self) -> &mut T {
+        &mut self.shopping_list
+    }
+
+    pub fn merge_and_save(&mut self, other: &Self) -> Result<(), Error> {
+        self.shopping_list.merge(&other.shopping_list);
+        self.save()
+    }
+}
+
+
+
 impl NamedShoppingList {
     pub fn new(name: String) -> Self {
         NamedShoppingList {
             list_id: ListId(Uuid::new_v4()),
-            items_counters: HashMap::new(),
             name,
+            items_counters: HashMap::new(),
             removed: HashSet::new(),
         }
     }
+
     pub fn get_id(&self) -> &ListId {
         &self.list_id
     }
+
+    pub fn get_name(&self) -> &str {
+        &self.name
+    }
+
     pub fn add(&mut self, item_name: &str, quantity: u64, user_id: UserId) -> bool {
-        // Check if the item is in the removed set
         if self.removed.contains(item_name) {
             return false;
         }
@@ -105,32 +203,28 @@ impl NamedShoppingList {
 
     pub fn decrease_quantity(&mut self, item_name: &str, quantity: u64, user_id: UserId) -> bool {
         if self.removed.contains(item_name) || !self.items_counters.contains_key(item_name) {
-            //item removed or not added
             return false;
         }
 
         let item = self.items_counters.get_mut(item_name).unwrap();
         item.pn_counter.decrement(user_id, quantity);
         true
-    }    
+    }
 
     pub fn del(&mut self, item_name: &str) -> bool {
         if !self.items_counters.contains_key(item_name) {
             return false;
         }
-        // Then add to tombstone set
         self.removed.insert(item_name.to_string());
         true
     }
 
     pub fn merge(&mut self, other: &Self) {
         for (name, other_item) in &other.items_counters {
-            // Skip if the item is in the local removed set
             if self.removed.contains(name) {
                 continue;
             }
 
-            // Get or create the item, merging quantities
             let item = self.items_counters.entry(name.clone()).or_insert(ShoppingListItem {
                 name: name.clone(),
                 pn_counter: PNCounter::new(),
@@ -138,10 +232,10 @@ impl NamedShoppingList {
             item.pn_counter.merge(&other_item.pn_counter);
         }
 
-        self.removed.extend(other.removed.iter().cloned()); //cloned is not the only option her
+        self.removed.extend(other.removed.iter().cloned());
     }
 
-    pub fn items(&self) -> Vec<(&str, ItemStatus)> {//check
+    pub fn items(&self) -> Vec<(&str, ItemStatus)> {
         self.items_counters
             .iter()
             .map(|(name, item)| {
