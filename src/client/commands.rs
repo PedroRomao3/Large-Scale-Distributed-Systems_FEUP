@@ -5,7 +5,6 @@ use crate::types::{ClientResult, Command, Request, Response};
 use crate::{ItemStatus, NamedShoppingList, UserId};
 use std::thread;
 use std::time::Duration;
-
 pub struct CommandProcessor {
     network: NetworkClient,
     state: ClientState,
@@ -33,23 +32,23 @@ impl CommandProcessor {
         }
     }
 
-        fn create_list(&mut self, name: String) -> ClientResult<()> {
+    fn create_list(&mut self, name: String) -> ClientResult<()> {
         let list = NamedShoppingList::new(name);
-        
-        let request = Request::Create { 
-            action: "create".into(),
+        let list_id = list.get_id().0.to_string();
+        let request = Request::Create {
+            list: list.clone(),
             user_id: self.user_id.0.to_string(),
         };
-    
+
         let response = self.network.send_request(&request)?;
         if response.status == "success" {
             self.state.update_list(list)?;
+            self.start_polling(list_id)?;
         }
         Ok(())
     }
     fn access_list(&mut self, list_id: String) -> ClientResult<()> {
         let request = Request::Access {
-            action: "access".into(),
             list_id: list_id.clone(),
             user_id: self.user_id.0.to_string(),
         };
@@ -70,7 +69,6 @@ impl CommandProcessor {
                 Some(mut list) => {
                     if list.add(&name, quantity, self.user_id.clone()) {
                         Some(Request::Update {
-                            action: "update".into(),
                             list: list.clone(),
                             user_id: self.user_id.0.to_string(),
                         })
@@ -96,7 +94,6 @@ impl CommandProcessor {
                     // Then handle Option
                     if list.del(&name) {
                         Some(Request::Update {
-                            action: "update".into(),
                             list: list.clone(),
                             user_id: self.user_id.0.to_string(),
                         })
@@ -122,7 +119,6 @@ impl CommandProcessor {
                     // Handle Option
                     if list.decrease_quantity(&name, quantity, self.user_id.clone()) {
                         Some(Request::Update {
-                            action: "update".into(),
                             list: list.clone(),
                             user_id: self.user_id.0.to_string(),
                         })
@@ -163,7 +159,9 @@ impl CommandProcessor {
         let state = self.state.clone();
 
         let thread = thread::spawn(move || loop {
-            let request = Request::PollAccess { action: ("access".into()), list_id: (list_id.clone())};
+            let request = Request::PollAccess {
+                list_id: (list_id.clone()),
+            };
 
             if let Ok(request_bytes) = serde_json::to_vec(&request) {
                 if socket.send_multipart(&[&request_bytes], 0).is_ok() {
@@ -171,8 +169,7 @@ impl CommandProcessor {
                         if let Ok(response_data) = serde_json::from_slice::<Response>(&response[1])
                         {
                             if let Some(list) = response_data.list {
-                                state.update_list(list).ok();
-                                println!("\nList updated!");
+                                state.update_list(list.clone()).ok();
                             }
                         }
                     }

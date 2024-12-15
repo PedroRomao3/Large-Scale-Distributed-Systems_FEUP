@@ -3,8 +3,10 @@ use shopping_list::{ListId, NamedShoppingList};
 use std::collections::HashMap;
 use std::env;
 use uuid::Uuid;
+use shopping_list::types::Request;
 use zmq::{Context, Socket};
-
+use std::error::Error;
+use std::fmt;
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
 pub struct ServerId(Uuid);
 
@@ -18,6 +20,41 @@ impl ServerId {
     }
 }
 
+#[derive(Debug)]
+pub enum ServerError {
+    Network(zmq::Error),
+    Serialization(serde_json::Error),
+}
+impl fmt::Display for ServerError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            ServerError::Network(e) => write!(f, "Network error: {}", e),
+            ServerError::Serialization(e) => write!(f, "Serialization error: {}", e),
+        }
+    }
+}
+
+// Implement Error trait
+impl Error for ServerError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            ServerError::Network(e) => Some(e),
+            ServerError::Serialization(e) => Some(e),
+        }
+    }
+}
+impl From<zmq::Error> for ServerError {
+    fn from(err: zmq::Error) -> Self {
+        ServerError::Network(err)
+    }
+}
+
+impl From<serde_json::Error> for ServerError {
+    fn from(err: serde_json::Error) -> Self {
+        ServerError::Serialization(err)
+    }
+}
+
 pub struct CrdtServer {
     socket: Socket,
     lists: HashMap<ListId, NamedShoppingList>,
@@ -25,32 +62,48 @@ pub struct CrdtServer {
 }
 
 impl CrdtServer {
-    pub fn new(port: &str) -> Result<Self, zmq::Error> {
+    pub fn new(port: &str) -> Result<Self, ServerError> {
         let context = Context::new();
         let socket = context.socket(zmq::REP)?;
         socket.bind(&format!("tcp://127.0.0.1:{}", port))?;
 
-        println!("Server binding to port {}", port); // Debug print
+        println!("Server binding to port {}", port);
 
-        // Create a DEALER socket to communicate with the router
+        // Create DEALER socket for registration
         let dealer_socket = context.socket(zmq::DEALER)?;
         dealer_socket.connect("tcp://127.0.0.1:5555")?;
 
-        // Generate server_id once
+        // Generate server_id
         let server_id = ServerId::new();
 
-        // Send registration message to the router
-        let registration_msg = json!({
-            "action": "register",
-            "server_id": server_id.to_string(),
-            "address": format!("tcp://127.0.0.1:{}", port)
-        });
-        dealer_socket.send(registration_msg.to_string().as_bytes(), 0)?;
-        // TODO: Receive the response
+        // Create registration request using enum
+        let registration_req = Request::Register {
+            server_id: server_id.to_string(),
+            address: format!("tcp://127.0.0.1:{}", port),
+        };
+
+        // Serialize and send request
+        let request_bytes = serde_json::to_vec(&registration_req)?;
+        dealer_socket.send_multipart(&[&request_bytes], 0)?;
+
+        // Wait for response
+        let mut items = [dealer_socket.as_poll_item(zmq::POLLIN)];
+        if zmq::poll(&mut items, 5000)? > 0 && items[0].is_readable() {
+            let response = dealer_socket.recv_multipart(0)?;
+            if response.len() > 1 {
+                let response: Value = serde_json::from_slice(&response[1])?;
+                if response["status"] != "success" {
+                    return Err(ServerError::Network(zmq::Error::EAGAIN));
+                }
+            }
+        } else {
+            return Err(ServerError::Network(zmq::Error::EAGAIN));
+        }
+
         Ok(CrdtServer {
             socket,
             lists: HashMap::new(),
-            server_id, // Use the same server_id here
+            server_id,
         })
     }
 

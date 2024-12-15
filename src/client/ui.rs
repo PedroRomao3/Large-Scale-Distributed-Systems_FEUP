@@ -28,7 +28,7 @@ impl ClientUI {
         Ok(())
     }
 
-    fn display_menu(&self) -> ClientResult<()> {
+    fn display_menu(&mut self) -> ClientResult<()> {
         println!("\nShopping List Client");
         println!("1. Create new list");
         println!("2. Access existing list");

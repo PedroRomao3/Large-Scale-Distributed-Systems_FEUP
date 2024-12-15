@@ -18,22 +18,23 @@ pub enum Command {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
     Create {
-        action: String,
+        list: NamedShoppingList,
         user_id: String,
     },
     Access {
-        action: String,
         list_id: String,
         user_id: String,
     },
     PollAccess {
-        action: String,
         list_id: String,
     },
     Update {
-        action: String,
         list: NamedShoppingList,
         user_id: String,
+    },
+    Register {
+        server_id: String,
+        address: String,
     },
 }
 
