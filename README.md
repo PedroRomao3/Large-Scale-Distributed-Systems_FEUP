@@ -32,7 +32,7 @@ cargo run --bin server <port>
 Finally, as many clients as you want:
 
 ```bash
-cargo run --bin client <port>
+cargo run --bin client
 ```
 
 Make sure to have Rust installed on your machine.
