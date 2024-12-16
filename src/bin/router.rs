@@ -112,7 +112,6 @@ impl Router {
         if let Request::Create { list, user_id } = request {
             let list_id = list.get_id();
 
-            println!("Shopping list: {:?}", list);
             println!(
                 "Hash Ring number of servers: {:?}",
                 self.hash_ring.servers.len()
@@ -126,7 +125,6 @@ impl Router {
             self.list_server_map
                 .insert(list_id.clone(), servers.clone());
 
-            println!("Current list_server map: {:?}", self.list_server_map);
 
             for server_id in servers {
                 if let Some(socket) = self.server_sockets.get(&server_id) {
@@ -229,28 +227,15 @@ impl Router {
             None => return Ok(None),
         };
 
-        let mut dropped_count = 0;
         while let Ok(msg) = socket.recv_multipart(zmq::DONTWAIT) {
-            dropped_count += 1;
-            println!("Dropped message {}", dropped_count);
-            println!("Number of frames: {}", msg.len());
 
-            for (i, frame) in msg.iter().enumerate() {
-                println!("Frame {}: Size={}", i, frame.len());
+            for (_, frame) in msg.iter().enumerate() {
                 if let Ok(content) = String::from_utf8(frame.clone()) {
-                    println!("Frame {} content: {}", i, content);
-                    if let Ok(json) = serde_json::from_str::<Value>(&content) {
-                        println!("Frame {} JSON: {:#?}", i, json);
+                    if let Ok(_) = serde_json::from_str::<Value>(&content) {
                     }
                 } else {
-                    println!("Frame {} contains binary data", i);
                 }
             }
-            println!("-------------------");
-        }
-
-        if dropped_count > 0 {
-            println!("Total dropped messages: {}", dropped_count);
         }
 
         let request_id = Uuid::new_v4().to_string();

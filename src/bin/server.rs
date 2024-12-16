@@ -185,8 +185,6 @@ impl CrdtServer {
                 }
             };
 
-            println!("Received request on server: {}", request);
-
             let result = match request["action"].as_str() {
                 Some("create") => self.handle_create(&request),
                 Some("update") => self.handle_update(&request),
@@ -201,6 +199,7 @@ impl CrdtServer {
     }
 
     fn handle_create(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
+        println!("( Handling Creation ) ");
         let list: NamedShoppingList = serde_json::from_value(request["list"].clone())?;
         let list_id = list.get_id();
 
@@ -229,6 +228,7 @@ impl CrdtServer {
     }
 
     fn handle_update(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
+        println!("( Handling Changes ) ");
         let list: NamedShoppingList = serde_json::from_value(request["list"].clone())?;
         let list_id = list.get_id();
         let request_id = request["request_id"].as_str().unwrap_or("");
@@ -286,6 +286,7 @@ impl CrdtServer {
     }
 
     fn handle_access(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
+        println!("( Performing Read Repair and (Async) Reads From Clients) ");
         let list_id: ListId = serde_json::from_value(request["list_id"].clone())?;
         let request_id = request["request_id"].as_str().unwrap_or("");
 

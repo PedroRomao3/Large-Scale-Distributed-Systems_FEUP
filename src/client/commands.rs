@@ -55,7 +55,6 @@ impl CommandProcessor {
         };
 
         let response = self.network.send_request(&request)?;
-        println!("Response: {:?}", response);
         if response.status == "success" {
             if let Some(list) = response.list {
                 self.state.update_list(list)?;
