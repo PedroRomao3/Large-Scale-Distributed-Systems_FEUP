@@ -91,9 +91,7 @@ impl CommandProcessor {
     fn remove_item(&mut self, name: String) -> ClientResult<()> {
         let request = {
             match self.state.get_list()? {
-                // First unwrap Result with ?
                 Some(mut list) => {
-                    // Then handle Option
                     if list.del(&name) {
                         Some(Request::Update {
                             list: list.clone(),
@@ -160,28 +158,25 @@ impl CommandProcessor {
         let socket = self.network.create_polling_socket()?;
         let state = self.state.clone();
 
-        // Set receive timeout to avoid blocking forever
-        socket.set_rcvtimeo(1000)?; // 1 second timeout
+        // avança após 1 seg
+        socket.set_rcvtimeo(1000)?; 
 
         let thread = thread::spawn(move || loop {
-            // Clear any pending messages first
             while let Ok(_) = socket.recv_multipart(zmq::DONTWAIT) {
-                // Drain old messages
+                // temos de remover as mensagens na fila, caso contrário, o socket fica desfasado
             }
 
             let request = Request::PollAccess {
                 list_id: list_id.clone(),
                 list: state.get_list().ok().flatten(),
             };
-
+            //TODO: never nest
             if let Ok(request_bytes) = serde_json::to_vec(&request) {
                 match socket.send_multipart(&[&request_bytes], 0) {
                     Ok(_) => {
-                        // Use poll to check for response with timeout
                         let mut items = [socket.as_poll_item(zmq::POLLIN)];
                         match zmq::poll(&mut items, 1000) {
                             Ok(n) if n > 0 && items[0].is_readable() => {
-                                // Blocking receive since we know there's data
                                 if let Ok(response) = socket.recv_multipart(0) {
                                     if response.len() > 1 {
                                         if let Ok(response_data) =

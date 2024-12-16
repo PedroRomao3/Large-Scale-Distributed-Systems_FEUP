@@ -34,18 +34,6 @@ impl Router {
         }
     }
 
-    /* pub fn add_server(&mut self, addr: &str) -> Result<(), Box<dyn std::error::Error>> {
-        let server = Server::new();
-        let server_id = server.id.clone();
-
-        let socket = self.context.socket(zmq::DEALER)?;
-        socket.connect(addr)?;
-
-        self.server_sockets.insert(server_id.clone(), socket);
-        self.hash_ring.add_server(server);
-        Ok(())
-    } */
-
     pub fn handle_requests(&mut self) {
         loop {
             let msg = self
@@ -121,7 +109,6 @@ impl Router {
         client_id: &[u8],
         request: &Request,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        // Match on Request enum variant
         if let Request::Create { list, user_id } = request {
             let list_id = list.get_id();
 
@@ -209,7 +196,6 @@ impl Router {
             }
         }
 
-        // Only reach here if all servers failed
         println!("All servers failed");
         Err("No servers available".into())
     }
@@ -267,7 +253,6 @@ impl Router {
             println!("Total dropped messages: {}", dropped_count);
         }
 
-        // Add request_id for correlation
         let request_id = Uuid::new_v4().to_string();
         let server_msg = json!({
             "request_id": request_id,
@@ -322,7 +307,6 @@ impl Router {
             None => return Ok(()), // Silent fail for polling
         };
 
-        // Get and merge lists from all servers
         for server_id in servers {
             if let Some(server_list) = self.get_list_from_server(server_id, &list_id)? {
                 match merged_list.as_mut() {
@@ -332,9 +316,7 @@ impl Router {
             }
         }
 
-        // If we have a merged list, update servers and respond to client
         if let Some(final_list) = merged_list {
-            // Update all servers with final state
             for server_id in servers {
                 if let Some(socket) = self.server_sockets.get(server_id) {
                     let update_msg = json!({
@@ -343,17 +325,14 @@ impl Router {
                         "request_id": Uuid::new_v4().to_string()
                     });
 
-                    // Send update and wait for acknowledgment
                     socket.send_multipart(&[&[], update_msg.to_string().as_bytes()], 0)?;
 
-                    // Clear response to maintain socket state
                     let mut items = [socket.as_poll_item(zmq::POLLIN)];
                     if zmq::poll(&mut items, 1000)? > 0 {
                         let _ = socket.recv_multipart(0)?;
                     }
                 }
             }
-            // Send response to client with request_id
             let request_id = Uuid::new_v4().to_string();
             let response = json!({
                 "status": "success",

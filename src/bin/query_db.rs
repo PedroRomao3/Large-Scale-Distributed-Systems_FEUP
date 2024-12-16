@@ -3,7 +3,6 @@ use std::env;
 use std::path::PathBuf;
 
 fn main() -> Result<()> {
-    // Get the port from command-line arguments
     let args: Vec<String> = env::args().collect();
     if args.len() != 2 {
         eprintln!("Usage: {} <port>", args[0]);

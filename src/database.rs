@@ -7,7 +7,7 @@ pub struct ServerDatabase {
 }
 
 impl ServerDatabase {
-    // Initialize a database for a server
+    // começar BD
     pub fn new(db_path: &str) -> Result<Self> {
         let conn = Connection::open(db_path)?;
         conn.execute(
@@ -21,7 +21,6 @@ impl ServerDatabase {
         Ok(ServerDatabase { conn: Arc::new(Mutex::new(conn)) })
     }
 
-    // Insert a new list
     pub fn insert_list(&self, list_id: &str, name: &str, data: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
@@ -31,7 +30,6 @@ impl ServerDatabase {
         Ok(())
     }
 
-    // Update an existing list
     pub fn update_list(&self, list_id: &str, data: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
@@ -41,7 +39,6 @@ impl ServerDatabase {
         Ok(())
     }
 
-    // Retrieve a list by ID
     pub fn get_list(&self, list_id: &str) -> Result<Option<(String, String)>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT name, data FROM shopping_lists WHERE id = ?1")?;
@@ -56,7 +53,6 @@ impl ServerDatabase {
         }
     }
 
-    // Delete a list by ID
     pub fn delete_list(&self, list_id: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM shopping_lists WHERE id = ?1", params![list_id])?;

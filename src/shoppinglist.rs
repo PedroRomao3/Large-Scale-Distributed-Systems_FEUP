@@ -65,7 +65,6 @@ struct ShoppingListItem {
     pn_counter: PNCounter,
 }
 
-/// The Convergent Replicated Shopping List
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NamedShoppingList {
     list_id: ListId,
@@ -79,7 +78,7 @@ pub struct NamedShoppingList {
 pub enum ItemStatus {
     Available(i64), // Quantity available
     Bought,         // Quantity was decremented to 0
-    BoughtForever,  // Item was removed, inserted in the tombstone set
+    BoughtForever,  // está no tombstone
 }
 
 pub trait ReadWriteShoppingList: Sized {
@@ -277,17 +276,13 @@ mod tests {
         let mut list = NamedShoppingList::new("test".into());
         let user_id = UserId(Uuid::new_v4());
 
-        // Add items first
         list.add("Apples", 10, user_id.clone());
 
-        // Decrease quantity
         assert!(list.decrease_quantity("Apples", 3, user_id.clone()));
 
-        // Verify quantity
         let items = list.items();
         assert_eq!(items[0], ("Apples", ItemStatus::Available(7)));
 
-        // Test decreasing non-existent item
         assert!(!list.decrease_quantity("Bananas", 1, user_id));
     }
     #[test]
@@ -302,12 +297,12 @@ mod tests {
         {
             let bana_items: Vec<_> = list_1
                 .items()
-                .into_iter() // Use into_iter() instead of iter()
+                .into_iter() 
                 .filter(|(name, _)| *name == "Bananas")
                 .collect();
             assert_eq!(bana_items.len(), 1);
 
-            let (_, status) = &bana_items[0]; // Reference the tuple
+            let (_, status) = &bana_items[0]; 
             assert_eq!(status, &ItemStatus::Available(8));
         }
         list_2.del("Bananas");
@@ -324,7 +319,7 @@ mod tests {
     }
 
     //TODO:implement read/write trait for list
-
+    //pelos testes crdt aparenta funciopnar
     #[test]
     fn test_tombstone_behavior() {
         let mut list_1 = NamedShoppingList::new(String::from("list_1"));
@@ -402,19 +397,16 @@ mod tests {
     #[test]
 
     fn test_item_status_serde() {
-        // Test Available variant
         let status = ItemStatus::Available(42);
         let serialized = serde_json::to_string(&status).unwrap();
         let deserialized: ItemStatus = serde_json::from_str(&serialized).unwrap();
         assert_eq!(status, deserialized);
 
-        // Test Bought variant
         let status = ItemStatus::Bought;
         let serialized = serde_json::to_string(&status).unwrap();
         let deserialized: ItemStatus = serde_json::from_str(&serialized).unwrap();
         assert_eq!(status, deserialized);
 
-        // Test BoughtForever variant
         let status = ItemStatus::BoughtForever;
         let serialized = serde_json::to_string(&status).unwrap();
         let deserialized: ItemStatus = serde_json::from_str(&serialized).unwrap();

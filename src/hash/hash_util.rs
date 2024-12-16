@@ -5,7 +5,6 @@ pub fn generate_unique_id() -> String {
     Uuid::new_v4().to_string()
 }
 
-/// Hash a given key to a 32-bit unsigned integer.
 pub fn hash_key(key: &str) -> u32 {
     let mut hasher = Sha256::new();
     hasher.update(key);

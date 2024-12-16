@@ -97,7 +97,7 @@ impl HashRing {
             }
         }
 
-        // Wrap around if needed
+        // Wrap around se necessário
         for (_, server_id) in self.ring.iter() {
             if !seen.contains(server_id) {
                 servers.push(server_id.clone());

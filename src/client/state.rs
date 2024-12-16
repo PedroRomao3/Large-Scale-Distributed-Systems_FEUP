@@ -12,7 +12,7 @@ impl Clone for ClientState {
     fn clone(&self) -> Self {
         ClientState {
             current_list: self.current_list.clone(),
-            polling_thread: None,  // Don't clone thread handle
+            polling_thread: None,  
         }
     }
 }
