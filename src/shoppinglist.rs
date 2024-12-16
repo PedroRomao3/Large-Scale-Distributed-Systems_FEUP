@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use uuid::Uuid;
 use std::fmt;
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Write, Read, Error};
+use std::io::{BufReader, BufWriter, Error, Read, Write};
 use std::path::{Path, PathBuf};
+use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ListId(pub Uuid);
@@ -69,7 +69,7 @@ struct ShoppingListItem {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NamedShoppingList {
     list_id: ListId,
-    name : String,
+    name: String,
     items_counters: HashMap<String, ShoppingListItem>,
     /// Tombstone set
     removed: HashSet<String>,
@@ -105,10 +105,13 @@ impl ReadWriteShoppingList for NamedShoppingList {
                 continue;
             }
 
-            let item = self.items_counters.entry(name.clone()).or_insert(ShoppingListItem {
-                name: name.clone(),
-                pn_counter: PNCounter::new(),
-            });
+            let item = self
+                .items_counters
+                .entry(name.clone())
+                .or_insert(ShoppingListItem {
+                    name: name.clone(),
+                    pn_counter: PNCounter::new(),
+                });
             item.pn_counter.merge(&other_item.pn_counter);
         }
 
@@ -164,8 +167,6 @@ impl<T: ReadWriteShoppingList> FileBackedShoppingList<T> {
     }
 }
 
-
-
 impl NamedShoppingList {
     pub fn new(name: String) -> Self {
         NamedShoppingList {
@@ -220,15 +221,21 @@ impl NamedShoppingList {
     }
 
     pub fn merge(&mut self, other: &Self) {
+        if self.list_id != other.list_id {
+            return;
+        }
         for (name, other_item) in &other.items_counters {
             if self.removed.contains(name) {
                 continue;
             }
 
-            let item = self.items_counters.entry(name.clone()).or_insert(ShoppingListItem {
-                name: name.clone(),
-                pn_counter: PNCounter::new(),
-            });
+            let item = self
+                .items_counters
+                .entry(name.clone())
+                .or_insert(ShoppingListItem {
+                    name: name.clone(),
+                    pn_counter: PNCounter::new(),
+                });
             item.pn_counter.merge(&other_item.pn_counter);
         }
 
@@ -251,7 +258,12 @@ impl NamedShoppingList {
                 };
                 (name.as_str(), status)
             })
-            .filter(|(_, status)| matches!(status, ItemStatus::Available(_) | ItemStatus::BoughtForever | ItemStatus::Bought))
+            .filter(|(_, status)| {
+                matches!(
+                    status,
+                    ItemStatus::Available(_) | ItemStatus::BoughtForever | ItemStatus::Bought
+                )
+            })
             .collect()
     }
 }
@@ -260,22 +272,21 @@ impl NamedShoppingList {
 mod tests {
     use super::*;
 
-
     #[test]
     fn test_decrease_quantity() {
         let mut list = NamedShoppingList::new("test".into());
         let user_id = UserId(Uuid::new_v4());
-        
+
         // Add items first
         list.add("Apples", 10, user_id.clone());
-        
+
         // Decrease quantity
         assert!(list.decrease_quantity("Apples", 3, user_id.clone()));
-        
+
         // Verify quantity
         let items = list.items();
         assert_eq!(items[0], ("Apples", ItemStatus::Available(7)));
-        
+
         // Test decreasing non-existent item
         assert!(!list.decrease_quantity("Bananas", 1, user_id));
     }
@@ -304,7 +315,7 @@ mod tests {
 
         let bana_items: Vec<_> = list_1
             .items()
-            .into_iter() 
+            .into_iter()
             .filter(|(name, _)| *name == "Bananas")
             .collect();
         let (_, status) = &bana_items[0];
@@ -414,23 +425,29 @@ mod tests {
         let mut list = NamedShoppingList::new("Test List".into());
         let user1 = UserId(Uuid::new_v4());
         let user2 = UserId(Uuid::new_v4());
-    
+
         list.add("Apples", 5, user1.clone());
         list.add("Bananas", 3, user2.clone());
         list.decrease_quantity("Bananas", 3, user1.clone());
         list.add("Oranges", 1, user1.clone());
-        list.del("Oranges"); 
-    
+        list.del("Oranges");
+
         let serialized = serde_json::to_string(&list).unwrap();
         let deserialized: NamedShoppingList = serde_json::from_str(&serialized).unwrap();
-    
+
         // Rest of assertions remain same
         let original_items: HashMap<_, _> = list.items().into_iter().collect();
         let deserialized_items: HashMap<_, _> = deserialized.items().into_iter().collect();
         assert_eq!(original_items, deserialized_items);
-    
-        assert_eq!(original_items.get("Apples"), Some(&ItemStatus::Available(5)));
+
+        assert_eq!(
+            original_items.get("Apples"),
+            Some(&ItemStatus::Available(5))
+        );
         assert_eq!(original_items.get("Bananas"), Some(&ItemStatus::Bought));
-        assert_eq!(original_items.get("Oranges"), Some(&ItemStatus::BoughtForever));
+        assert_eq!(
+            original_items.get("Oranges"),
+            Some(&ItemStatus::BoughtForever)
+        );
     }
 }

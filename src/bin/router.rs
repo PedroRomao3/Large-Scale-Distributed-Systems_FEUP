@@ -70,8 +70,6 @@ impl Router {
                 }
             };
 
-            println!("Received request: {:?}", request);
-
             if let Err(e) = match request {
                 Request::Create { .. } => self.handle_create_list(&routing_id, &request),
                 Request::Access { .. } => self.handle_access_list(&routing_id, &request),
@@ -172,7 +170,6 @@ impl Router {
         }
     }
 
-
     fn handle_access_list(
         &mut self,
         client_id: &[u8],
@@ -184,16 +181,36 @@ impl Router {
             return Err("Invalid request type".into());
         };
 
+        println!("Looking up list: {}", list_id);
         let list_id = ListId(Uuid::parse_str(list_id)?);
-        let servers = self.get_servers_for_list(&list_id)?;
 
+        // Get servers first
+        let servers = match self.get_servers_for_list(&list_id) {
+            Ok(s) if !s.is_empty() => s,
+            _ => {
+                println!("No servers found for list");
+                return Err("No servers available".into());
+            }
+        };
+
+        println!("Found {} servers for list", servers.len());
+
+        // Try each server once
         for server_id in &servers {
-            if let Some(response) = self.try_get_list_from_server(server_id, &list_id, user_id)? {
-                self.send_response_to_sender(client_id, &response);
-                return Ok(());
+            println!("Trying server: {:?}", server_id);
+            match self.try_get_list_from_server(server_id, &list_id, user_id) {
+                Ok(Some(response)) => {
+                    println!("Got response from server");
+                    self.send_response_to_sender(client_id, &response);
+                    return Ok(());
+                }
+                Ok(None) => println!("Server returned no data"),
+                Err(e) => println!("Server error: {}", e),
             }
         }
 
+        // Only reach here if all servers failed
+        println!("All servers failed");
         Err("No servers available".into())
     }
 
@@ -215,7 +232,6 @@ impl Router {
         }
     }
 
-
     fn try_get_list_from_server(
         &self,
         server_id: &ServerId,
@@ -227,75 +243,59 @@ impl Router {
             None => return Ok(None),
         };
 
-        let server_msg = json!({
-            "action": "access",
-            "list_id": list_id,
-            "user_id": user_id
-        });
+        let mut dropped_count = 0;
+        while let Ok(msg) = socket.recv_multipart(zmq::DONTWAIT) {
+            dropped_count += 1;
+            println!("Dropped message {}", dropped_count);
+            println!("Number of frames: {}", msg.len());
 
-        socket.send_multipart(&[&[], server_msg.to_string().as_bytes()], 0)?;
-
-        let mut items = [socket.as_poll_item(zmq::POLLIN)];
-        if zmq::poll(&mut items, 5000)? > 0 && items[0].is_readable() {
-            if let Ok(response) = socket.recv_multipart(0) {
-                if !response.is_empty() {
-                    if let Ok(response_json) = serde_json::from_slice::<Value>(&response[1]) {
-                        return Ok(Some(response_json));
+            for (i, frame) in msg.iter().enumerate() {
+                println!("Frame {}: Size={}", i, frame.len());
+                if let Ok(content) = String::from_utf8(frame.clone()) {
+                    println!("Frame {} content: {}", i, content);
+                    if let Ok(json) = serde_json::from_str::<Value>(&content) {
+                        println!("Frame {} JSON: {:#?}", i, json);
                     }
+                } else {
+                    println!("Frame {} contains binary data", i);
                 }
             }
+            println!("-------------------");
         }
 
-        Ok(None)
-    }
-
-
-
-
-    fn get_servers_for_list(
-        &mut self,
-        list_id: &ListId,
-    ) -> Result<Vec<ServerId>, Box<dyn std::error::Error>> {
-        match self.list_server_map.get(list_id) {
-            Some(servers) => Ok(servers.clone()),
-            None => {
-                let servers = self
-                    .hash_ring
-                    .get_servers_for_key(list_id, 3)
-                    .ok_or("List not found")?;
-                self.list_server_map
-                    .insert(list_id.clone(), servers.clone());
-                Ok(servers)
-            }
+        if dropped_count > 0 {
+            println!("Total dropped messages: {}", dropped_count);
         }
-    }
 
-    fn try_get_list_from_server(
-        &self,
-        server_id: &ServerId,
-        list_id: &ListId,
-        user_id: &str,
-    ) -> Result<Option<Value>, Box<dyn std::error::Error>> {
-        let socket = match self.server_sockets.get(server_id) {
-            Some(s) => s,
-            None => return Ok(None),
-        };
-
+        // Add request_id for correlation
+        let request_id = Uuid::new_v4().to_string();
         let server_msg = json!({
+            "request_id": request_id,
             "action": "access",
             "list_id": list_id,
             "user_id": user_id
         });
 
+        println!("Sending request to server: {:?}", server_msg);
         socket.send_multipart(&[&[], server_msg.to_string().as_bytes()], 0)?;
 
         let mut items = [socket.as_poll_item(zmq::POLLIN)];
         if zmq::poll(&mut items, 5000)? > 0 && items[0].is_readable() {
-            if let Ok(response) = socket.recv_multipart(0) {
-                if !response.is_empty() {
-                    if let Ok(response_json) = serde_json::from_slice::<Value>(&response[1]) {
-                        return Ok(Some(response_json));
-                    }
+            println!("Got poll event");
+            let response = socket.recv_multipart(0)?;
+            println!("Raw response len: {}", response.len());
+
+            if response.len() > 1 {
+                println!("Response data: {}", String::from_utf8_lossy(&response[1]));
+                let response_json: Value = serde_json::from_slice(&response[1])?;
+                // Verify both list and matching request_id
+                if response_json.get("list").is_some()
+                    && response_json.get("request_id") == Some(&Value::String(request_id))
+                {
+                    println!("Valid list response with matching request_id");
+                    return Ok(Some(response_json));
+                } else {
+                    println!("No list field or mismatched request_id in response");
                 }
             }
         }
@@ -317,12 +317,12 @@ impl Router {
         let list_id = ListId(Uuid::parse_str(list_id)?);
         let mut merged_list = initial_list.as_ref().map(|list| list.clone());
 
-        // 2. Get servers
         let servers = match self.list_server_map.get(&list_id) {
             Some(s) => s,
-            None => return Ok(()), // No servers, silent fail for polling
+            None => return Ok(()), // Silent fail for polling
         };
 
+        // Get and merge lists from all servers
         for server_id in servers {
             if let Some(server_list) = self.get_list_from_server(server_id, &list_id)? {
                 match merged_list.as_mut() {
@@ -332,22 +332,33 @@ impl Router {
             }
         }
 
+        // If we have a merged list, update servers and respond to client
         if let Some(final_list) = merged_list {
+            // Update all servers with final state
             for server_id in servers {
                 if let Some(socket) = self.server_sockets.get(server_id) {
                     let update_msg = json!({
                         "action": "update",
                         "list": final_list,
+                        "request_id": Uuid::new_v4().to_string()
                     });
-                    // Send update but don't wait for response
-                    socket.send_multipart(&[&[], update_msg.to_string().as_bytes()], zmq::DONTWAIT)?;
-                    
-                    let _ = socket.recv_multipart(zmq::DONTWAIT);
+
+                    // Send update and wait for acknowledgment
+                    socket.send_multipart(&[&[], update_msg.to_string().as_bytes()], 0)?;
+
+                    // Clear response to maintain socket state
+                    let mut items = [socket.as_poll_item(zmq::POLLIN)];
+                    if zmq::poll(&mut items, 1000)? > 0 {
+                        let _ = socket.recv_multipart(0)?;
+                    }
                 }
             }
+            // Send response to client with request_id
+            let request_id = Uuid::new_v4().to_string();
             let response = json!({
                 "status": "success",
                 "list": final_list,
+                "request_id": request_id,
             });
             self.send_response_to_sender(routing_id, &response);
         }

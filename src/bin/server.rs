@@ -1,17 +1,18 @@
 use serde_json::{json, Value};
-use shopping_list::{ListId, NamedShoppingList, FileBackedShoppingList};
+use shopping_list::database::ServerDatabase;
+use shopping_list::types::Request;
+use shopping_list::{FileBackedShoppingList, ListId, NamedShoppingList};
 use std::collections::HashMap;
 use std::env;
-use uuid::Uuid;
-use shopping_list::types::Request;
-use zmq::{Context, Socket};
 use std::error::Error;
-use std::fmt;use shopping_list::database::ServerDatabase;
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
-use std::path::{Path, PathBuf};
-use std::fs;
+use uuid::Uuid;
+use zmq::{Context, Socket};
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct ServerId(Uuid);
@@ -148,7 +149,8 @@ impl CrdtServer {
             return Err(ServerError::Network(zmq::Error::EAGAIN));
         }
         // Initialize the database
-        let db = ServerDatabase::new(db_path.to_str().unwrap()).expect("Failed to initialize database");
+        let db =
+            ServerDatabase::new(db_path.to_str().unwrap()).expect("Failed to initialize database");
 
         Ok(CrdtServer {
             socket,
@@ -173,7 +175,9 @@ impl CrdtServer {
                 let lists = lists_clone.lock().unwrap();
                 for (list_id, list) in lists.iter() {
                     let list_data = serde_json::to_string(list.get_list()).unwrap();
-                    db_clone.update_list(&list_id.to_string(), &list_data).unwrap();
+                    db_clone
+                        .update_list(&list_id.to_string(), &list_data)
+                        .unwrap();
                 }
                 println!("Periodic update completed.");
             }
@@ -207,6 +211,7 @@ impl CrdtServer {
         }
     }
 
+    
     fn handle_create(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
         let list: NamedShoppingList = serde_json::from_value(request["list"].clone())?;
         let list_id = list.get_id();
@@ -223,7 +228,8 @@ impl CrdtServer {
 
         // Save to database
         let list_data = serde_json::to_string(&list)?;
-        self.db.insert_list(&list_id.to_string(), list.get_name(), &list_data)?;
+        self.db
+            .insert_list(&list_id.to_string(), list.get_name(), &list_data)?;
 
         let response = json!({
             "status": "success",
@@ -237,9 +243,11 @@ impl CrdtServer {
     fn handle_update(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
         let list: NamedShoppingList = serde_json::from_value(request["list"].clone())?;
         let list_id = list.get_id();
+        let request_id = request["request_id"].as_str().unwrap_or("");
 
         let mut lists = self.lists.lock().unwrap();
         if let Some(file_backed_list) = lists.get_mut(&list_id) {
+            // Update in-memory CRDT
             file_backed_list.get_list_mut().merge(&list);
 
             // Save to file
@@ -251,37 +259,69 @@ impl CrdtServer {
 
             let response = json!({
                 "status": "success",
-                "message": "List updated"
+                "message": "List updated",
+                "request_id": request_id,  // Include request_id
+                "list": file_backed_list.get_list()  // Send back merged list
             });
 
             self.socket.send(&response.to_string(), 0)?;
             Ok(())
         } else {
-            Err("List not found".into())
+            // List not found in memory, try database
+            drop(lists);
+            if let Some((_, data)) = self.db.get_list(&list_id.to_string())? {
+                let mut current_list: NamedShoppingList = serde_json::from_str(&data)?;
+                current_list.merge(&list); // Merge incoming changes
+
+                // Create new file backed list
+                let local_storage_dir = PathBuf::from("local_storage");
+                fs::create_dir_all(&local_storage_dir)?;
+                let filename = local_storage_dir.join(format!("{}.json", list_id.to_string()));
+                let file_backed_list = FileBackedShoppingList::new(current_list.clone(), filename);
+
+                // Update memory and database
+                let mut lists = self.lists.lock().unwrap();
+                lists.insert(list_id.clone(), file_backed_list);
+                let list_data = serde_json::to_string(&current_list)?;
+                self.db.update_list(&list_id.to_string(), &list_data)?;
+
+                let response = json!({
+                    "status": "success",
+                    "message": "List updated",
+                    "request_id": request_id,
+                    "list": current_list
+                });
+
+                self.socket.send(&response.to_string(), 0)?;
+                Ok(())
+            } else {
+                Err("List not found".into())
+            }
         }
     }
 
     fn handle_access(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
         let list_id: ListId = serde_json::from_value(request["list_id"].clone())?;
+        let request_id = request["request_id"].as_str().unwrap_or(""); // Extract request_id
+
+        let local_storage_dir = PathBuf::from("local_storage");
+        fs::create_dir_all(&local_storage_dir)?;
 
         let lists = self.lists.lock().unwrap();
         if let Some(file_backed_list) = lists.get(&list_id) {
             let response = json!({
                 "status": "success",
-                "list": file_backed_list.get_list()
+                "list": file_backed_list.get_list(),
+                "request_id": request_id  // Include in response
             });
 
             self.socket.send(&response.to_string(), 0)?;
             Ok(())
         } else {
-            // Load from database if not in memory
-            drop(lists); // Release the lock before accessing the database
+            // Database fallback
+            drop(lists);
             if let Some((_, data)) = self.db.get_list(&list_id.to_string())? {
                 let list: NamedShoppingList = serde_json::from_str(&data)?;
-
-                // Specify the path to the local storage directory
-                let local_storage_dir = PathBuf::from("local_storage");
-                fs::create_dir_all(&local_storage_dir)?;
 
                 let filename = local_storage_dir.join(format!("{}.json", list_id.to_string()));
                 let file_backed_list = FileBackedShoppingList::new(list.clone(), filename);
@@ -291,13 +331,20 @@ impl CrdtServer {
 
                 let response = json!({
                     "status": "success",
-                    "list": list
+                    "list": list,
+                    "request_id": request_id  // Include in response
                 });
 
                 self.socket.send(&response.to_string(), 0)?;
                 Ok(())
             } else {
-                Err("List not found".into())
+                let response = json!({
+                    "status": "error",
+                    "message": "List not found",
+                    "request_id": request_id  // Include in error response
+                });
+                self.socket.send(&response.to_string(), 0)?;
+                Ok(())
             }
         }
     }

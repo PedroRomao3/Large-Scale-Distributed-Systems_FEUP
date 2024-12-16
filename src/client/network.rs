@@ -1,5 +1,5 @@
 // network.rs
-use crate::types::{Request, Response, ClientResult, ClientError};
+use crate::types::{ClientError, ClientResult, Request, Response};
 use zmq::{Context, Socket};
 
 pub struct NetworkClient {
@@ -35,6 +35,8 @@ impl NetworkClient {
 
     pub fn create_polling_socket(&self) -> ClientResult<Socket> {
         let socket = self.context.socket(zmq::DEALER)?;
+        socket.set_rcvtimeo(1000)?;
+        socket.set_linger(0)?;
         socket.connect("tcp://localhost:5555")?;
         Ok(socket)
     }
