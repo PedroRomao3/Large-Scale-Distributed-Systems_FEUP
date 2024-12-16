@@ -161,6 +161,7 @@ impl CommandProcessor {
         let thread = thread::spawn(move || loop {
             let request = Request::PollAccess {
                 list_id: (list_id.clone()),
+                list: state.get_list().ok().flatten(),
             };
 
             if let Ok(request_bytes) = serde_json::to_vec(&request) {

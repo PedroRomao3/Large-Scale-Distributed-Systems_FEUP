@@ -27,6 +27,7 @@ pub enum Request {
     },
     PollAccess {
         list_id: String,
+        list: Option<NamedShoppingList>,
     },
     Update {
         list: NamedShoppingList,
