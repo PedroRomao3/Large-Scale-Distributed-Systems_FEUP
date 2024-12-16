@@ -2,14 +2,16 @@
 
 SDLE Project of group T04G11.
 
-Group members:
+## Group members:
 
 1. Pedro Romão (up202108660@fe.up.pt)
 2. José Felisberto (up202108657@fe.up.pt)
 3. Miguel Lima (up202108659@fe.up.pt)
 
 
-Instructions to run at ```/shopping_list``` directory:
+## Instructions to run 
+
+At ```/shopping_list``` directory:
 
 ```bash
 cargo build
@@ -32,3 +34,5 @@ Finally, as many clients as you want:
 ```bash
 cargo run --bin client <port>
 ```
+
+Make sure to have Rust installed on your machine.
