@@ -9,5 +9,26 @@ Group members:
 3. Miguel Lima (up202108659@fe.up.pt)
 
 
-Instructions to run:
+Instructions to run at ```/shopping_list``` directory:
 
+```bash
+cargo build
+```
+
+First, start the router:
+
+```bash
+cargo run --bin router
+```
+
+Then, as many servers as you want:
+
+```bash
+cargo run --bin server <port>
+```
+
+Finally, as many clients as you want:
+
+```bash
+cargo run --bin client <port>
+```
