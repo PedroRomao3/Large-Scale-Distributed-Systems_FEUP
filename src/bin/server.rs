@@ -160,19 +160,17 @@ impl CrdtServer {
         let lists_clone = Arc::clone(&self.lists);
         let db_clone = self.db.clone();
 
-        thread::spawn(move || {
-            loop {
-                thread::sleep(Duration::from_secs(60)); 
+        thread::spawn(move || loop {
+            thread::sleep(Duration::from_secs(60));
 
-                let lists = lists_clone.lock().unwrap();
-                for (list_id, list) in lists.iter() {
-                    let list_data = serde_json::to_string(list.get_list()).unwrap();
-                    db_clone
-                        .update_list(&list_id.to_string(), &list_data)
-                        .unwrap();
-                }
-                println!("Periodic Data Persistance (Writing to Database).");
+            let lists = lists_clone.lock().unwrap();
+            for (list_id, list) in lists.iter() {
+                let list_data = serde_json::to_string(list.get_list()).unwrap();
+                db_clone
+                    .update_list(&list_id.to_string(), &list_data)
+                    .unwrap();
             }
+            println!("Periodic Data Persistance (Writing to Database).");
         });
 
         loop {
@@ -202,7 +200,6 @@ impl CrdtServer {
         }
     }
 
-    
     fn handle_create(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
         let list: NamedShoppingList = serde_json::from_value(request["list"].clone())?;
         let list_id = list.get_id();
@@ -251,8 +248,8 @@ impl CrdtServer {
             let response = json!({
                 "status": "success",
                 "message": "List updated",
-                "request_id": request_id, 
-                "list": file_backed_list.get_list() 
+                "request_id": request_id,
+                "list": file_backed_list.get_list()
             });
 
             self.socket.send(&response.to_string(), 0)?;
@@ -290,7 +287,7 @@ impl CrdtServer {
 
     fn handle_access(&mut self, request: &Value) -> Result<(), Box<dyn std::error::Error>> {
         let list_id: ListId = serde_json::from_value(request["list_id"].clone())?;
-        let request_id = request["request_id"].as_str().unwrap_or(""); 
+        let request_id = request["request_id"].as_str().unwrap_or("");
 
         let local_storage_dir = PathBuf::from("local_storage");
         fs::create_dir_all(&local_storage_dir)?;
@@ -300,7 +297,7 @@ impl CrdtServer {
             let response = json!({
                 "status": "success",
                 "list": file_backed_list.get_list(),
-                "request_id": request_id 
+                "request_id": request_id
             });
 
             self.socket.send(&response.to_string(), 0)?;
@@ -319,7 +316,7 @@ impl CrdtServer {
                 let response = json!({
                     "status": "success",
                     "list": list,
-                    "request_id": request_id  
+                    "request_id": request_id
                 });
 
                 self.socket.send(&response.to_string(), 0)?;
@@ -328,7 +325,7 @@ impl CrdtServer {
                 let response = json!({
                     "status": "error",
                     "message": "List not found",
-                    "request_id": request_id  
+                    "request_id": request_id
                 });
                 self.socket.send(&response.to_string(), 0)?;
                 Ok(())

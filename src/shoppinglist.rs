@@ -297,12 +297,12 @@ mod tests {
         {
             let bana_items: Vec<_> = list_1
                 .items()
-                .into_iter() 
+                .into_iter()
                 .filter(|(name, _)| *name == "Bananas")
                 .collect();
             assert_eq!(bana_items.len(), 1);
 
-            let (_, status) = &bana_items[0]; 
+            let (_, status) = &bana_items[0];
             assert_eq!(status, &ItemStatus::Available(8));
         }
         list_2.del("Bananas");

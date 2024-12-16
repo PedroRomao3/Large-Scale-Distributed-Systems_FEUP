@@ -2,8 +2,8 @@
 
 use shopping_list::commands::CommandProcessor;
 use shopping_list::network::NetworkClient;
-use shopping_list::ui::ClientUI;
 use shopping_list::types::ClientResult;
+use shopping_list::ui::ClientUI;
 use shopping_list::UserId;
 use uuid::Uuid;
 

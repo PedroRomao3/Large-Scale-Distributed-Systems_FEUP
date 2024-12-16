@@ -18,7 +18,9 @@ impl ServerDatabase {
             )",
             [],
         )?;
-        Ok(ServerDatabase { conn: Arc::new(Mutex::new(conn)) })
+        Ok(ServerDatabase {
+            conn: Arc::new(Mutex::new(conn)),
+        })
     }
 
     pub fn insert_list(&self, list_id: &str, name: &str, data: &str) -> Result<()> {

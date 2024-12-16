@@ -1,7 +1,7 @@
 // state.rs
-use std::sync::{Arc, Mutex};
-use crate::types::{ClientResult, ClientError};
+use crate::types::{ClientError, ClientResult};
 use crate::NamedShoppingList;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 pub struct ClientState {
@@ -12,7 +12,7 @@ impl Clone for ClientState {
     fn clone(&self) -> Self {
         ClientState {
             current_list: self.current_list.clone(),
-            polling_thread: None,  
+            polling_thread: None,
         }
     }
 }
@@ -44,13 +44,15 @@ impl ClientState {
         self.polling_thread = Some(thread);
     }
 
-    pub fn modify_list<F>(&self, modifier: F) -> ClientResult<bool> 
-    where F: FnOnce(&mut NamedShoppingList) -> bool 
+    pub fn modify_list<F>(&self, modifier: F) -> ClientResult<bool>
+    where
+        F: FnOnce(&mut NamedShoppingList) -> bool,
     {
-        let mut guard = self.current_list
+        let mut guard = self
+            .current_list
             .lock()
             .map_err(|_| ClientError::InvalidInput("Failed to lock list".into()))?;
-        
+
         if let Some(list) = guard.as_mut() {
             Ok(modifier(list))
         } else {

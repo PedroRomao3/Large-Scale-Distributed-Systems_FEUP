@@ -159,7 +159,7 @@ impl CommandProcessor {
         let state = self.state.clone();
 
         // avança após 1 seg
-        socket.set_rcvtimeo(1000)?; 
+        socket.set_rcvtimeo(1000)?;
 
         let thread = thread::spawn(move || loop {
             while let Ok(_) = socket.recv_multipart(zmq::DONTWAIT) {

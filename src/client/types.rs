@@ -1,8 +1,8 @@
 use std::num::ParseIntError;
 
 // types.rs
-use serde::{Deserialize, Serialize};
 use crate::NamedShoppingList;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub enum Command {
@@ -47,7 +47,6 @@ pub struct Response {
 }
 
 pub type ClientResult<T> = Result<T, ClientError>;
-
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
